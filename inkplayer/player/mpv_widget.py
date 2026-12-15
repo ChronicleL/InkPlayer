@@ -119,15 +119,15 @@ class MpvWidget(QWidget):
 
     def tracks(self, kind: str) -> list[dict]:
         """kind: video | audio | sub"""
-        return [t for t in (self._mpv["track-list"] or []) if t.get("type") == kind]
+        return [t for t in (self.get_property("track-list") or []) if t.get("type") == kind]
 
     def select_track(self, kind: str, track_id: int | str) -> None:
         prop = {"video": "vid", "audio": "aid", "sub": "sid"}[kind]
-        self._mpv[prop] = track_id
+        self.set_property(prop, track_id)
 
     def screenshot(self, directory: Path) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        self._mpv["screenshot-directory"] = str(directory)
+        self.set_property("screenshot-directory", str(directory))
         self._mpv.command("screenshot")
 
     # ---- 给功能模块用的底层访问 ----
@@ -135,10 +135,10 @@ class MpvWidget(QWidget):
         return self._mpv.command(*args)
 
     def get_property(self, name: str) -> Any:
-        return self._mpv[name]
+        return getattr(self._mpv, name.replace("-", "_"))
 
     def set_property(self, name: str, value: Any) -> None:
-        self._mpv[name] = value
+        self._mpv._set_property(name, value)
 
     def shutdown(self) -> None:
         self.save_position()

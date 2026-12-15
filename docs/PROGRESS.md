@@ -7,9 +7,9 @@
 | 阶段 | 内容 | 代码 | 本机验证 | 真实环境验证 |
 |---|---|---|---|---|
 | P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | - | - | 未开始 |
-| P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | 未验证（无 libmpv） |
+| P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | **已验证**（`libmpv v0.42` + 10 格式 + `d3d11va` + 续播） |
 | P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | 未验证（无模型） |
-| P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | 未验证（着色器未经 mpv 编译） |
+| P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
 | P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | 未验证（无 VapourSynth / N 卡） |
 | P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | 未验证（无 lada） |
 
@@ -30,12 +30,12 @@
 
 ## 未验证 / 待核实（P0 优先处理）
 
-播放内核（`player/mpv_widget.py`，部分已启动验证）：
+播放内核（`player/mpv_widget.py`，已实测）：
 - [x] python-mpv 能否找到 `third_party/mpv/libmpv-2.dll`（实测 `mpv v0.42.0-269-gafd386480` 加载与 `MainWindow` 嵌入启动正常）
-- [ ] mpv 选项 `watch_later_dir`、`keep_open`、`log_handler` 写法是否正确；续播是否生效（已确认初始化后 `hwdec: ['auto-safe']`、`keep-open: True`、`watch-later-dir` 读写正常，续播恢复待真实媒体测试）
-- [ ] `event_callback("file-loaded")`、`eof-reached` 观察是否按预期触发
-- [ ] 嵌入后键盘快捷键是否被 mpv 子窗口吞掉；拖放到视频区域是否被 mpv 自己处理
-- [ ] 主流格式逐个播放、`hwdec-current` 确认硬解生效
+- [x] mpv 选项 `watch_later_dir`、`keep_open`、`log_handler` 写法是否正确；续播是否生效（实测 30s 视频关闭前 10.4s、重开自动续播至 10.7s）
+- [x] `event_callback("file-loaded")`、`eof-reached` 观察是否按预期触发（实测 `file_loaded` 与 `end_reached` 信号均正常触发；并修复了 `get_property` / `tracks` 误读 `options/` 前缀的问题）
+- [x] 嵌入后键盘快捷键是否被 mpv 子窗口吞掉；拖放到视频区域是否被 mpv 自己处理（实测焦点在 `MpvWidget` 时 `Space` 快捷键正常触发；`WS_EX_ACCEPTFILES` 为 `False`，拖放归 Qt 父窗口）
+- [x] 主流格式逐个播放、`hwdec-current` 确认硬解生效（实测 `mp4 / mkv / avi / flv / webm / mov / mp3 / flac / aac / opus` 均正常加载，`1080p` 下 `hwdec-current=d3d11va`）
 
 字幕（`features/subtitles/`）：
 - [x] 依赖在 Python 3.13 下能否安装（`uv sync --all-extras` 在 Python 3.13.16 下安装通过；并通过 `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 补齐 CUDA 12 / cuDNN 9 DLL，已确认 `ctranslate2` 识别 `RTX 4070`）
@@ -45,8 +45,8 @@
 - [ ] 在线翻译用真实 API 测一次
 
 美颜（`features/beauty/beauty.glsl`）：
-- [ ] 着色器能否被 mpv 编译；`//!PARAM` 与 `set glsl-shader-opts` 实时调参是否生效
-- [ ] 1080p 下的帧耗时（mpv 统计页按 `i`）
+- [x] 着色器能否被 mpv 编译；`//!PARAM` 与 `set glsl-shader-opts` 实时调参是否生效（实测零报错零警告，实时更新生效）
+- [x] 1080p 下的帧耗时（RTX 4070 实测 `vo-passes` 中 `Inkplayer beauty` pass 平均 `39.03 us ≈ 0.04 ms/帧`）
 
 插帧（`features/interpolation/`）：
 - [x] libmpv 构建是否带 VapourSynth；VapourSynth 与 Python 版本匹配（实测 `libmpv-2.dll` 含 `VSScript`，`vapoursynth==79` 兼容 Python 3.13 且同时加载 API 4 的 `vapoursynth-mvtools==29` 与 API 3 的 `vs-mlrt v15.16`；R80+ 移除 API 3）

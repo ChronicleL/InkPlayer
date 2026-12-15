@@ -44,6 +44,31 @@ def test_ensure_cuda_dll_paths_registers_nvidia_bin_once(monkeypatch, tmp_path):
     assert str(bin_dir) in gpu.os.environ["PATH"]
 
 
+def test_mpv_widget_get_set_property_uses_runtime_properties():
+    from types import SimpleNamespace
+    from inkplayer.player.mpv_widget import MpvWidget
+
+    class FakeMpv:
+        def __init__(self):
+            self.track_list = [{"id": 1, "type": "video"}, {"id": 2, "type": "audio"}]
+            self.hwdec_current = "d3d11va"
+            self.set_calls = []
+
+        def _set_property(self, name, value):
+            self.set_calls.append((name, value))
+
+        def __getitem__(self, name):
+            raise AssertionError("不应通过 options[] 访问运行时属性")
+
+    widget = SimpleNamespace(_mpv=FakeMpv())
+    widget.get_property = lambda name: MpvWidget.get_property(widget, name)
+    widget.set_property = lambda name, val: MpvWidget.set_property(widget, name, val)
+    assert widget.get_property("hwdec-current") == "d3d11va"
+    assert MpvWidget.tracks(widget, "audio") == [{"id": 2, "type": "audio"}]
+    widget.set_property("hwdec", "auto-copy-safe")
+    assert widget._mpv.set_calls == [("hwdec", "auto-copy-safe")]
+
+
 class RecordingPlayer:
     def __init__(self):
         self.commands = []
