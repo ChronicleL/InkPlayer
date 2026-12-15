@@ -10,7 +10,7 @@
 | P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | **已验证**（`libmpv v0.42` + 10 格式 + `d3d11va` + 续播） |
 | P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | 未验证（无模型） |
 | P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
-| P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | 未验证（无 VapourSynth / N 卡） |
+| P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | **已验证**（`mvtools` 与 `RIFE TensorRT` 1080p 2x 均 `48 fps / 0 掉帧`） |
 | P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | 未验证（无 lada） |
 
 "已完成框架"指代码已写全，但从未接触真实的 mpv / 模型 / 显卡运行过。
@@ -48,12 +48,12 @@
 - [x] 着色器能否被 mpv 编译；`//!PARAM` 与 `set glsl-shader-opts` 实时调参是否生效（实测零报错零警告，实时更新生效）
 - [x] 1080p 下的帧耗时（RTX 4070 实测 `vo-passes` 中 `Inkplayer beauty` pass 平均 `39.03 us ≈ 0.04 ms/帧`）
 
-插帧（`features/interpolation/`）：
+插帧（`features/interpolation/`，已实测）：
 - [x] libmpv 构建是否带 VapourSynth；VapourSynth 与 Python 版本匹配（实测 `libmpv-2.dll` 含 `VSScript`，`vapoursynth==79` 兼容 Python 3.13 且同时加载 API 4 的 `vapoursynth-mvtools==29` 与 API 3 的 `vs-mlrt v15.16`；R80+ 移除 API 3）
 - [x] vs-mlrt API 名称（`RIFEModel.v4_6`、`Backend.TRT` / `ORT_CUDA`）与当前版本一致（已在 `D:\tools\vs-mlrt\vsmlrt.py` 核实，且 `core.trt` / `core.ort` 加载成功）
-- [ ] MVTools 对输入格式的要求；`AssumeFPS` 后 mpv 时间戳是否正确
-- [ ] `hwdec=auto-copy-safe` 在当前 mpv 版本有效
-- [ ] RTX 3060 级别 1080p 2x 能否实时（`estimated-vf-fps`、掉帧数）
+- [x] MVTools 对输入格式的要求；`AssumeFPS` 后 mpv 时间戳是否正确（已修复 `rife.vpy`：`video_in` 无帧率，需在 `FlowFPS` 前置 `AssumeFPS`；RIFE 需 `AddBorders`/`Crop` 补齐 32 倍数高度以支持 1080p；时间戳推进正常）
+- [x] `hwdec=auto-copy-safe` 在当前 mpv 版本有效（实测开启切至 `d3d11va-copy`，关闭正确恢复 `['auto-safe']` / `d3d11va`）
+- [x] RTX 4070 实测 1080p 2x 实时性能：`trt`（首次构建 engine 约 86s，缓存后秒开）与 `mvtools` 均实测 `estimated-vf-fps=48.0`、`frame-drop-count=0`（注：`vsmlrt-tensorrt` 分发包中的 `vsort` 为 DirectML 版，不含 `onnxruntime_providers_cuda.dll`，`ort_cuda` 需 `vsmlrt-cuda` 分发包）
 
 去马赛克（`features/demosaic/lada_runner.py`）：
 - [ ] lada-cli 实际参数、进度输出格式（当前按"数字%"尽力解析；已核实 `lada-cli v0.11.0` 支持 `--input`、`--output`、`--device cuda:0`、`--encoding-preset hevc-nvidia-gpu-hq` 与 `--mp4-fast-start`）

@@ -34,6 +34,13 @@ def test_rendered_script_is_valid_python(backend):
     compile(script, "interp.vpy", "exec")
 
 
+def test_rendered_script_assumes_fps_early_and_pads_for_rife():
+    mv_script = render_script("mvtools", 2)
+    assert mv_script.index("core.std.AssumeFPS") < mv_script.index("core.mv.FlowFPS")
+    trt_script = render_script("trt", 2)
+    assert "AddBorders" in trt_script and "Crop" in trt_script
+
+
 def test_multiplier_out_of_range_rejected():
     with pytest.raises(ValueError):
         render_script("trt", 8)

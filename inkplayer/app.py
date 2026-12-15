@@ -15,11 +15,15 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 def configure_logging() -> None:
     log_dir = app_data_dir() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        format=LOG_FORMAT,
-        handlers=[logging.StreamHandler(), logging.FileHandler(log_dir / "inkplayer.log", encoding="utf-8")],
-    )
+    formatter = logging.Formatter(LOG_FORMAT)
+    pkg_logger = logging.getLogger("inkplayer")
+    pkg_logger.setLevel(logging.INFO)
+    # VapourSynth 会在 root logger 挂载缺少 parent 属性的日志桥接器，隔离命名空间避免冒泡触发崩溃
+    pkg_logger.propagate = False
+    if not pkg_logger.handlers:
+        for handler in (logging.StreamHandler(), logging.FileHandler(log_dir / "inkplayer.log", encoding="utf-8")):
+            handler.setFormatter(formatter)
+            pkg_logger.addHandler(handler)
 
 
 def main() -> int:

@@ -12,8 +12,10 @@ FALLBACK_FPS = 24000 / 1001
 FPS_MAX_DENOMINATOR = 1001
 
 src_fps = container_fps if container_fps > 0 else FALLBACK_FPS
+in_fps = Fraction(src_fps).limit_denominator(FPS_MAX_DENOMINATOR)
 out_fps = Fraction(src_fps * MULTIPLIER).limit_denominator(FPS_MAX_DENOMINATOR)
-clip = video_in
+# mpv 注入的 video_in 默认无固定帧率，MVTools FlowFPS 要求输入 clip 已绑定帧率
+clip = core.std.AssumeFPS(video_in, fpsnum=in_fps.numerator, fpsden=in_fps.denominator)
 
 if BACKEND == "mvtools":
     sup = core.mv.Super(clip, pel=2)
@@ -38,7 +40,13 @@ else:
 
     backend = Backend.TRT(fp16=True) if BACKEND == "trt" else Backend.ORT_CUDA(fp16=True)
     rgb = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s="709")
+    pad_w = (-rgb.width) % 32
+    pad_h = (-rgb.height) % 32
+    if pad_w or pad_h:
+        rgb = core.std.AddBorders(rgb, right=pad_w, bottom=pad_h)
     rgb = RIFE(rgb, multi=MULTIPLIER, model=RIFEModel.v4_6, backend=backend)
+    if pad_w or pad_h:
+        rgb = core.std.Crop(rgb, right=pad_w, bottom=pad_h)
     clip = core.resize.Bicubic(rgb, format=vs.YUV420P8, matrix_s="709")
 
 clip = core.std.AssumeFPS(clip, fpsnum=out_fps.numerator, fpsden=out_fps.denominator)
