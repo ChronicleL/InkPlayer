@@ -11,9 +11,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 语音识别：faster-whisper 自带 ctranslate2、PyAV、huggingface_hub；Windows 附带 CUDA 12 / cuDNN 9 运行库
+# 语音识别：faster-whisper 自带 ctranslate2、PyAV、huggingface_hub；av<17 兼容 metadata_errors 参数；Windows 附带 CUDA 12 / cuDNN 9 运行库
 asr = [
     "faster-whisper>=1.1",
+    "av>=11,<17",
     "nvidia-cublas-cu12<=12.9.2.10; sys_platform == 'win32'",
     "nvidia-cudnn-cu12<=9.9.0.52; sys_platform == 'win32'",
 ]

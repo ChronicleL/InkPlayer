@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | - | - | 未开始 |
 | P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | **已验证**（`libmpv v0.42` + 10 格式 + `d3d11va` + 续播） |
-| P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | 未验证（无模型） |
+| P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | **部分已验证**（Whisper CPU/CUDA + NLLB 离线 + ASS 挂载通过；在线翻译未用真实 API Key 测试） |
 | P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
 | P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | **已验证**（`mvtools` 与 `RIFE TensorRT` 1080p 2x 均 `48 fps / 0 掉帧`） |
 | P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | 未验证（无 lada） |
@@ -37,12 +37,12 @@
 - [x] 嵌入后键盘快捷键是否被 mpv 子窗口吞掉；拖放到视频区域是否被 mpv 自己处理（实测焦点在 `MpvWidget` 时 `Space` 快捷键正常触发；`WS_EX_ACCEPTFILES` 为 `False`，拖放归 Qt 父窗口）
 - [x] 主流格式逐个播放、`hwdec-current` 确认硬解生效（实测 `mp4 / mkv / avi / flv / webm / mov / mp3 / flac / aac / opus` 均正常加载，`1080p` 下 `hwdec-current=d3d11va`）
 
-字幕（`features/subtitles/`）：
-- [x] 依赖在 Python 3.13 下能否安装（`uv sync --all-extras` 在 Python 3.13.16 下安装通过；并通过 `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 补齐 CUDA 12 / cuDNN 9 DLL，已确认 `ctranslate2` 识别 `RTX 4070`）
-- [ ] 模型仓库名核实：`mobiuslabsgmbh/faster-whisper-large-v3-turbo`、`JustFrederik/nllb-200-distilled-600M-ct2-int8`；核实后在 `core/model_manager.py` 固定 `revision`
-- [ ] NLLB 的 ct2 仓库是否自带分词文件（若自带可去掉单独的 tokenizer 条目）
-- [ ] 真实音频识别效果、CUDA 和 CPU 两种设备都要跑
-- [ ] 在线翻译用真实 API 测一次
+字幕（`features/subtitles/`，已实测离线流程）：
+- [x] 依赖在 Python 3.13 下能否安装（`uv sync --all-extras` 在 Python 3.13.16 下安装通过；锁定 `av>=11,<17` 以兼容 `faster-whisper` 的 `metadata_errors` 参数，并通过 `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 补齐 CUDA 12 / cuDNN 9 DLL）
+- [x] 模型仓库名核实：`mobiuslabsgmbh/faster-whisper-large-v3-turbo`、`Systran/faster-whisper-*`、`JustFrederik/nllb-200-distilled-600M-ct2-int8` 均已核实并已在 `core/model_manager.py` 固定 `revision`
+- [x] NLLB 的 ct2 仓库是否自带分词文件（已核实自带 `sentencepiece.bpe.model` / `tokenizer.json` 等且 `transformers` 加载正常，已移除单独的 `nllb-200-tokenizer` 条目）
+- [x] 真实音频识别效果、CUDA 和 CPU 两种设备都要跑（实测 8s/30s 英文 TTS 语音：`whisper-small` CPU 约 1x 实时、CUDA 1.42s；`whisper-large-v3-turbo` CUDA 30s 音频含加载 6.59s；NLLB 离线翻译与双语 `.ass` 在 mpv 挂载正常）
+- [ ] 在线翻译用真实 API 测一次（未提供真实 API Key，仅单测覆盖；待用户填 Key 后验证）
 
 美颜（`features/beauty/beauty.glsl`）：
 - [x] 着色器能否被 mpv 编译；`//!PARAM` 与 `set glsl-shader-opts` 实时调参是否生效（实测零报错零警告，实时更新生效）

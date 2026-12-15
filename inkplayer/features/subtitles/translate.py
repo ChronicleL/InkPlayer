@@ -73,7 +73,7 @@ class NllbTranslator:
             )
             for out in outputs:
                 tokens = out.hypotheses[0][1:]  # 去掉开头的目标语言标记
-                results.append(tokenizer.decode(tokenizer.convert_tokens_to_ids(tokens)))
+                results.append(tokenizer.decode(tokenizer.convert_tokens_to_ids(tokens), skip_special_tokens=True))
         return results
 
 

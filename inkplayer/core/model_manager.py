@@ -1,7 +1,6 @@
 """模型注册表与按需下载。
 
 模型不进仓库，首次使用时从 HuggingFace（或配置的镜像）下载到用户目录。
-注意：下表 repo_id 尚未逐个核实（见 docs/PROGRESS.md 的 P0），revision 核实后固定为 commit。
 RIFE 模型随 vs-mlrt 安装，lada 模型随 lada 安装，不在此管理。
 """
 
@@ -30,18 +29,18 @@ class ModelSpec:
 
 _SPECS = (
     ModelSpec("whisper-large-v3-turbo", "mobiuslabsgmbh/faster-whisper-large-v3-turbo", "MIT",
-              "Whisper large-v3-turbo（CT2），推荐 NVIDIA 显卡使用"),
-    ModelSpec("whisper-medium", "Systran/faster-whisper-medium", "MIT", "Whisper medium（CT2）"),
-    ModelSpec("whisper-small", "Systran/faster-whisper-small", "MIT", "Whisper small（CT2），适合 CPU"),
+              "Whisper large-v3-turbo（CT2），推荐 NVIDIA 显卡使用",
+              revision="0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"),
+    ModelSpec("whisper-medium", "Systran/faster-whisper-medium", "MIT", "Whisper medium（CT2）",
+              revision="08e178d48790749d25932bbc082711ddcfdfbc4f"),
+    ModelSpec("whisper-small", "Systran/faster-whisper-small", "MIT", "Whisper small（CT2），适合 CPU",
+              revision="536b0662742c02347bc0e980a01041f333bce120"),
     ModelSpec("nllb-200-distilled-600m-ct2", "JustFrederik/nllb-200-distilled-600M-ct2-int8", "CC-BY-NC-4.0",
-              "NLLB-200 600M 离线翻译（CT2 int8，非商用许可）"),
-    ModelSpec("nllb-200-tokenizer", "facebook/nllb-200-distilled-600M", "CC-BY-NC-4.0",
-              "NLLB-200 分词器（只下载分词文件）",
-              allow_patterns=("tokenizer*", "sentencepiece.bpe.model", "special_tokens_map.json")),
+              "NLLB-200 600M 离线翻译（CT2 int8，自带分词文件，非商用许可）",
+              revision="302d78f00e6fdb50a1064059df7c392b735e9d05"),
 )
 
 MODELS: dict[str, ModelSpec] = {spec.key: spec for spec in _SPECS}
-NLLB_TOKENIZER_KEY = "nllb-200-tokenizer"
 
 
 def get_spec(key: str) -> ModelSpec:

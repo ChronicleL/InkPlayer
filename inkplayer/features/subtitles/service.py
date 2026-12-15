@@ -39,8 +39,7 @@ def build_translator(cfg: TranslateConfig, hf_endpoint: str, device: str) -> Tra
         return OnlineTranslator(cfg.api_base_url, cfg.api_key, cfg.api_model)
     if cfg.backend == "offline":
         model_dir = model_manager.ensure_model(cfg.offline_model, hf_endpoint)
-        tokenizer_dir = model_manager.ensure_model(model_manager.NLLB_TOKENIZER_KEY, hf_endpoint)
-        return NllbTranslator(model_dir, tokenizer_dir, device)
+        return NllbTranslator(model_dir, model_dir, device)
     raise ValueError(f"未知翻译后端 {cfg.backend!r}")
 
 
