@@ -10,7 +10,7 @@
 ![ASR](https://img.shields.io/badge/ASR-faster--whisper-orange)
 ![Translate](https://img.shields.io/badge/Translate-NLLB--200%20%7C%20OpenAI%20Compatible-blue)
 ![Interpolation](https://img.shields.io/badge/Interpolation-VapourSynth%20%2B%20RIFE-purple)
-![Status](https://img.shields.io/badge/Status-%E6%A1%86%E6%9E%B6%E9%98%B6%E6%AE%B5%20%E6%9C%AA%E5%AE%9E%E6%B5%8B-lightgrey)
+![Status](https://img.shields.io/badge/Status-%E5%B7%B2%E5%AE%9E%E6%B5%8B%20RTX%204070-brightgreen)
 
 **一款以 mpv 为播放内核的 Windows 本地音视频播放器，集成 AI 字幕、翻译、美颜、插帧与去马赛克**  
 *主流格式硬解播放 · Whisper 离线识别字幕 · 双语字幕翻译 · GPU 实时美颜 · RIFE 实时插帧 · 后台去马赛克*
@@ -19,7 +19,7 @@
 
 </div>
 
-> **当前状态**：框架代码已完成，单元测试 46 项通过；**尚未在真实 libmpv / 模型 / NVIDIA 显卡上运行**。逐项验证清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+> **当前状态**：单元测试 49 项通过；已在 Windows 11 + NVIDIA RTX 4070 (12GB) 上完成真实 `libmpv` / `VapourSynth` / `RIFE TensorRT` / `Whisper + NLLB` / `lada` 联调验证（仅在线翻译未用真实 API Key 测试）。逐项验证清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 ---
 
@@ -30,11 +30,11 @@
 | 项目 | 要求 | 说明 |
 | :--- | :--- | :--- |
 | **操作系统** | Windows 10 / 11 x64 | 播放内核使用 Windows 版 libmpv |
-| **Python** | `3.12` / `3.13` | 3.13 与 VapourSynth、faster-whisper 的兼容性待实测，不兼容时固定 3.12 |
-| **包管理** | [`uv`](https://docs.astral.sh/uv/) | 依赖声明在 `pyproject.toml`，首次 `uv sync` 生成 `uv.lock` |
+| **Python** | `3.12` / `3.13` | 已在 Python 3.13.16 实测通过（`av<17`、`vapoursynth<=79`） |
+| **包管理** | [`uv`](https://docs.astral.sh/uv/) | 依赖声明在 `pyproject.toml`，`uv.lock` 已锁定全量依赖 |
 | **显卡（推荐）** | NVIDIA RTX 3060 8GB 及以上，推荐 RTX 4070+ | AI 插帧、去马赛克、GPU 字幕识别依赖 CUDA |
 | **显卡（降级）** | 无 NVIDIA / 核显 | 字幕走 CPU；插帧降级为 MVTools；去马赛克不建议使用 |
-| **CUDA 运行库** | CUDA 12 + cuDNN 9 | faster-whisper / CTranslate2 GPU 推理需要 |
+| **CUDA 运行库** | CUDA 12 + cuDNN 9 | 已纳入 Windows `asr` / `translate` 依赖（`nvidia-cublas-cu12` / `nvidia-cudnn-cu12`），无需单独安装系统 CUDA |
 | **内存 / 磁盘** | 16GB 内存；模型约 2–5GB 空间 | 视启用的模型大小而定 |
 
 ### 外部组件（不通过 pip 安装）
@@ -65,25 +65,23 @@
 | :--- | :--- | :--- | :--- |
 | 语音识别 | Whisper large-v3-turbo（默认）/ medium / small | HuggingFace：`mobiuslabsgmbh/faster-whisper-large-v3-turbo`、`Systran/faster-whisper-*` | MIT |
 | 语音活动检测 | Silero VAD | faster-whisper 内置 | MIT |
-| 离线翻译 | NLLB-200 distilled 600M（CT2 int8） | HuggingFace：`JustFrederik/nllb-200-distilled-600M-ct2-int8` + `facebook/nllb-200-distilled-600M` 分词器 | CC-BY-NC-4.0 |
+| 离线翻译 | NLLB-200 distilled 600M（CT2 int8） | HuggingFace：`JustFrederik/nllb-200-distilled-600M-ct2-int8`（自带分词文件） | CC-BY-NC-4.0 |
 | 插帧 | RIFE v4.6 | 随 vs-mlrt 发行包 | MIT |
 | 去马赛克 | YOLO 检测 + BasicVSR++ 修复 | 随 lada 安装 | AGPL-3.0 |
 
-> 以上 HuggingFace 仓库名待核实（进度文档 P0）。字幕模型首次使用时自动下载，国内网络可在设置中填 `https://hf-mirror.com` 作为下载地址。
+> 以上 HuggingFace 仓库与 `revision` 已在 `inkplayer/core/model_manager.py` 核实并固定。字幕模型首次使用时自动下载，国内网络可在设置中填 `https://hf-mirror.com` 作为下载地址。
 
-### 性能开销估算（RTX 3060 / 1080p）
+### 性能实测（RTX 4070 12GB / 1080p）
 
-| 功能 | 运行位置 | 预期开销 |
+| 功能 | 运行位置 | 实测表现 |
 | :--- | :--- | :--- |
-| 基础播放 | mpv 硬解（nvdec / d3d11va） | CPU < 5% |
-| 美颜着色器 | GPU | 约 1–2 ms/帧，实时 |
-| RIFE 2x 插帧 | TensorRT FP16 | 1080p 24→48/60fps 可实时；4K 不可 |
-| 字幕识别 large-v3-turbo | CUDA FP16 | 约 20–50 倍速（1 小时音频几分钟） |
-| 字幕识别 small | CPU INT8 | 约 1–3 倍速 |
-| NLLB 600M 翻译 | CUDA / CPU | 远快于识别，不是瓶颈 |
-| 去马赛克 | CUDA | 离线处理，低于实时 |
-
-> 表中数字均为**估算**，实测后更新。
+| 基础播放 | mpv 硬解（`d3d11va`） | 1080p H.264 硬解正常；`mp4/mkv/avi/flv/webm/mov` 与 `mp3/flac/aac/opus` 均可播放 |
+| 美颜着色器 | GPU（`libplacebo`） | `Inkplayer beauty` pass 平均 **0.039 ms/帧**，零报错实时调参 |
+| RIFE 2x 插帧 | TensorRT FP16 | 1080p 24→48 fps **满帧 48.0 fps / 0 掉帧**（首次构建 engine ~86s，缓存后秒开）；`mvtools` 同样 **48.0 fps / 0 掉帧** |
+| 字幕识别 large-v3-turbo | CUDA FP16 | 30s 音频含模型冷加载共 **6.59s**（纯推理远高于实时） |
+| 字幕识别 small | CPU INT8 | 30s 音频含模型加载共 **28.80s**（约 1.0x 实时）；8s 音频 CUDA 仅 **1.42s** |
+| NLLB 600M 翻译 | CUDA | 8s 字幕含首次加载+翻译共 **10.35s**（单句 CUDA 翻译远快于识别） |
+| 去马赛克 | CUDA（`hevc-nvidia-gpu-hq`） | 1080p 3s 视频端到端处理耗时 **11.01s**（离线，约 0.27x 实时，音画完整同步） |
 
 ---
 
@@ -133,11 +131,11 @@
 git clone https://github.com/ChronicleL/InkPlayer.git
 cd InkPlayer
 
-# 完整安装（播放器 + 字幕识别 + 离线翻译），首次会生成 uv.lock，请提交到仓库
-uv sync --extra asr --extra translate
+# 完整安装（播放器 + 字幕识别 + 离线翻译 + 插帧）
+uv sync --all-extras
 
-# 只想先跑播放器
-uv sync
+# 或按需安装
+uv sync --extra asr --extra translate --extra interpolation
 ```
 
 ### 2. 放置 libmpv
@@ -157,11 +155,10 @@ uv run inkplayer D:\video.mkv    # 直接打开文件
 
 ### 插帧
 
-1. 安装与 Python 版本匹配的 **VapourSynth**。
-2. NVIDIA 显卡：安装 **vs-mlrt**（TensorRT 后端，自带 RIFE 模型）。
-3. 无 NVIDIA：安装 **MVTools** 插件。
-4. 确认所用 libmpv 构建启用了 VapourSynth 支持。
-5. 在「设置 → 插帧」选择后端（`auto` / `trt` / `ort_cuda` / `mvtools`）和帧率倍数。
+1. 执行 `uv sync --extra interpolation` 会自动安装 **VapourSynth R74–R79**（因 `vs-mlrt` 插件为 API 3，R80+ 已不再兼容）与 **MVTools**（API 4）。
+2. NVIDIA 显卡：解压 **vs-mlrt**（TensorRT 版，含 RIFE 模型）并设置环境变量 `INKPLAYER_VSMLRT_DIR` 指向该目录。
+3. 确认所用 `libmpv-2.dll` 构建启用了 VapourSynth 支持（shinchiro 官方构建已包含）。
+4. 在「设置 → 插帧」选择后端（`auto` / `trt` / `ort_cuda` / `mvtools`）和帧率倍数。
 
 ### 去马赛克
 
@@ -179,7 +176,7 @@ C:\tools\lada\venv\Scripts\lada-cli.exe
 
 ### 模型手动放置
 
-无法联网时，可把模型手动放到 `%APPDATA%\Inkplayer\models\<key>\`，并在该目录创建空文件 `.complete`，程序将不再下载。`key` 见 `inkplayer/core/model_manager.py`（如 `whisper-large-v3-turbo`、`nllb-200-distilled-600m-ct2`、`nllb-200-tokenizer`）。
+无法联网时，可把模型手动放到 `%APPDATA%\Inkplayer\models\<key>\`，并在该目录创建空文件 `.complete`，程序将不再下载。`key` 见 `inkplayer/core/model_manager.py`（如 `whisper-large-v3-turbo`、`nllb-200-distilled-600m-ct2`）。
 
 ---
 

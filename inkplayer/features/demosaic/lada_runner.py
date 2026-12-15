@@ -1,7 +1,7 @@
 """去马赛克：以子进程调用 lada（AGPL-3.0，独立安装），离线处理后输出缓存文件。
 
-命令行由配置 demosaic.command 决定，其中 {input} / {output} 为占位符。
-lada-cli 的实际参数和进度输出格式待 P5 核实；进度解析为尽力而为，解析不到时显示为"进度未知"。
+命令行由配置 demosaic.command 决定，其中 {input} / {output} 为占位符；
+已核实 lada-cli v0.11.0 进度输出含百分比，可被 _PROGRESS_RE 正常解析，解析不到时显示为"进度未知"。
 """
 
 from __future__ import annotations

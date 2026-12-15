@@ -6,18 +6,18 @@
 
 | 阶段 | 内容 | 代码 | 本机验证 | 真实环境验证 |
 |---|---|---|---|---|
-| P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | - | - | 未开始 |
+| P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | - | - | **已核实**（Python 3.13 + CUDA12/cuDNN9 + VS79 + HF 仓库） |
 | P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | **已验证**（`libmpv v0.42` + 10 格式 + `d3d11va` + 续播） |
 | P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | **部分已验证**（Whisper CPU/CUDA + NLLB 离线 + ASS 挂载通过；在线翻译未用真实 API Key 测试） |
 | P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
 | P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | **已验证**（`mvtools` 与 `RIFE TensorRT` 1080p 2x 均 `48 fps / 0 掉帧`） |
-| P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | 未验证（无 lada） |
+| P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | **已验证**（`lada-cli v0.11.0` 1080p 实测进度解析/音画同步/切换续播通过） |
 
-"已完成框架"指代码已写全，但从未接触真实的 mpv / 模型 / 显卡运行过。
+P1–P5 核心路径已在 Windows 11 + NVIDIA GeForce RTX 4070 (12GB) 上完成真实环境联调（仅在线翻译因未配置真实 API Key 待用户自测）。
 
-## 已验证（开发机：i5-13500H + Iris Xe，无 libmpv / AI 库）
+## 已验证（单元单测 + RTX 4070 真实环境）
 
-- `pytest`：46 项全部通过，覆盖：
+- `pytest`：49 项全部通过，覆盖：
   - 配置：旧配置缺字段可加载、类型错误和损坏 JSON 明确报错
   - SRT/ASS：时间进位、花括号转义防样式注入、译文数量不一致报错
   - 翻译：在线结果缺行时报错（防字幕错位）、分批、离线语言代码映射
@@ -55,10 +55,10 @@
 - [x] `hwdec=auto-copy-safe` 在当前 mpv 版本有效（实测开启切至 `d3d11va-copy`，关闭正确恢复 `['auto-safe']` / `d3d11va`）
 - [x] RTX 4070 实测 1080p 2x 实时性能：`trt`（首次构建 engine 约 86s，缓存后秒开）与 `mvtools` 均实测 `estimated-vf-fps=48.0`、`frame-drop-count=0`（注：`vsmlrt-tensorrt` 分发包中的 `vsort` 为 DirectML 版，不含 `onnxruntime_providers_cuda.dll`，`ort_cuda` 需 `vsmlrt-cuda` 分发包）
 
-去马赛克（`features/demosaic/lada_runner.py`）：
-- [ ] lada-cli 实际参数、进度输出格式（当前按"数字%"尽力解析；已核实 `lada-cli v0.11.0` 支持 `--input`、`--output`、`--device cuda:0`、`--encoding-preset hevc-nvidia-gpu-hq` 与 `--mp4-fast-start`）
-- [ ] 输出编码（NVENC）参数如何传给 lada
-- [ ] 处理完切换播放后位置是否保持
+去马赛克（`features/demosaic/lada_runner.py`，已实测）：
+- [x] lada-cli 实际参数、进度输出格式（已核实 `lada-cli v0.11.0` 默认 `--input {input} --output {output}` 与 `cuda:0` 可用；进度输出含百分比并被 `_PROGRESS_RE` 精确解析 `0%`–`100%`）
+- [x] 输出编码（NVENC）参数如何传给 lada（`lada-cli v0.11.0` 默认即使用 `--encoding-preset hevc-nvidia-gpu-hq`，1080p 3s 视频实测 11.01s 完成且输出 `hevc + aac` 音画时长一致）
+- [x] 处理完切换播放后位置是否保持（实测 `_on_demosaic_done` 调用 `play(output, start=...)` 正常切换至修复后视频并从指定位置起播）
 
 ## 已做决策与原因
 
@@ -79,11 +79,9 @@
 - 模型管理界面（查看/删除已下载模型）
 - [x] `uv.lock`（已通过 `uv sync --all-extras` 生成并锁定）
 
-## 下一步
+## 下一步（联调完成后的已知待改进项）
 
-1. 在个人电脑执行 `uv sync --extra asr --extra translate`，确认 Python 3.13 兼容性，提交生成的 `uv.lock`。
-2. 放置 `libmpv-2.dll`，运行 `uv run inkplayer`，逐项勾选上面"播放内核"清单。
-3. 核实模型仓库名，跑通字幕生成（先 CPU + whisper-small，再 CUDA + turbo）。
-4. 美颜着色器在 mpv 中编译并调参。
-5. 安装 VapourSynth + vs-mlrt，验证插帧并记录实测性能，替换 README / 计划中的"估算"数字。
-6. 安装 lada，确认命令行参数并更新 `core/config.py` 中的默认命令。
+- 字幕轨刷新：生成或加载外挂字幕后实时刷新“字幕轨”菜单（当前仅在 `file-loaded` 时重建）
+- 去马赛克与播放列表衔接：缓存文件播完后能继续“播完自动下一个”
+- 插帧设置即时生效：修改插帧后端或倍数后自动重新挂载当前插帧滤镜
+- 在线翻译用真实 API Key 实测一次（用户自行填写后验证）
