@@ -1,0 +1,38 @@
+[project]
+name = "inkplayer"
+version = "0.1.0"
+description = "基于 libmpv 的本地播放器，集成 AI 字幕、翻译、美颜、插帧与去马赛克"
+readme = "README.md"
+# Python 3.13 与 VapourSynth / faster-whisper 的兼容性待 P0 核实，不兼容时收紧为 3.12
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "PySide6>=6.7",
+    "python-mpv>=1.0.7",
+]
+
+[project.optional-dependencies]
+# 语音识别：faster-whisper 自带 ctranslate2、PyAV、huggingface_hub
+asr = ["faster-whisper>=1.1"]
+# 离线翻译：NLLB-200 (CTranslate2) + HF 分词器
+translate = [
+    "ctranslate2>=4.4",
+    "transformers>=4.44",
+    "sentencepiece>=0.2",
+    "huggingface_hub>=0.24",
+]
+
+[project.scripts]
+inkplayer = "inkplayer.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["inkplayer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

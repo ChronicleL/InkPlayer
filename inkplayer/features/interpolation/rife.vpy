@@ -1,0 +1,32 @@
+# Inkplayer 插帧脚本模板（由 controller.py 用 string.Template 填充后交给 mpv 的 vapoursynth 滤镜）
+# mpv 注入的变量：video_in（输入 clip）、container_fps、display_fps
+# 依赖：VapourSynth；trt/ort_cuda 需要 vs-mlrt（含 RIFE 模型），mvtools 需要 MVTools 插件
+import vapoursynth as vs
+from fractions import Fraction
+
+from vapoursynth import core
+
+BACKEND = "$backend"
+MULTIPLIER = $multiplier
+FALLBACK_FPS = 24000 / 1001
+FPS_MAX_DENOMINATOR = 1001
+
+src_fps = container_fps if container_fps > 0 else FALLBACK_FPS
+out_fps = Fraction(src_fps * MULTIPLIER).limit_denominator(FPS_MAX_DENOMINATOR)
+clip = video_in
+
+if BACKEND == "mvtools":
+    sup = core.mv.Super(clip, pel=2)
+    backward = core.mv.Analyse(sup, isb=True)
+    forward = core.mv.Analyse(sup, isb=False)
+    clip = core.mv.FlowFPS(clip, sup, backward, forward, num=out_fps.numerator, den=out_fps.denominator)
+else:
+    from vsmlrt import RIFE, Backend, RIFEModel
+
+    backend = Backend.TRT(fp16=True) if BACKEND == "trt" else Backend.ORT_CUDA(fp16=True)
+    rgb = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s="709")
+    rgb = RIFE(rgb, multi=MULTIPLIER, model=RIFEModel.v4_6, backend=backend)
+    clip = core.resize.Bicubic(rgb, format=vs.YUV420P8, matrix_s="709")
+
+clip = core.std.AssumeFPS(clip, fpsnum=out_fps.numerator, fpsden=out_fps.denominator)
+clip.set_output()

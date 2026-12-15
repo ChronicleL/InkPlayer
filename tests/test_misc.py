@@ -1,0 +1,91 @@
+"""GPU 探测、美颜控制器、字幕流程编排。"""
+
+from pathlib import Path
+
+import pytest
+
+from inkplayer.core.cancellation import TaskContext
+from inkplayer.core.config import AsrConfig, BeautyConfig, TranslateConfig
+from inkplayer.core.gpu import parse_nvidia_smi_output, resolve_device
+from inkplayer.features.beauty.controller import BeautyController, shader_opts
+from inkplayer.features.subtitles import service
+from inkplayer.features.subtitles.srt_writer import Segment
+
+
+def test_nvidia_smi_parsing():
+    info = parse_nvidia_smi_output("NVIDIA GeForce RTX 3060, 12288\n")
+    assert info.name == "NVIDIA GeForce RTX 3060" and info.memory_mb == 12288
+    assert parse_nvidia_smi_output("") is None
+    assert parse_nvidia_smi_output("garbage") is None
+
+
+def test_explicit_device_is_respected_and_typos_rejected():
+    assert resolve_device("cpu") == "cpu"
+    with pytest.raises(ValueError):
+        resolve_device("gpu")
+
+
+class RecordingPlayer:
+    def __init__(self):
+        self.commands = []
+
+    def command(self, *args):
+        self.commands.append(args)
+
+
+def test_beauty_enable_twice_loads_shader_once():
+    player = RecordingPlayer()
+    ctrl = BeautyController(player)
+    ctrl.enable(BeautyConfig())
+    ctrl.enable(BeautyConfig(smooth=0.9))
+    appends = [c for c in player.commands if c[:3] == ("change-list", "glsl-shaders", "append")]
+    assert len(appends) == 1
+    assert player.commands[-1] == ("set", "glsl-shader-opts", shader_opts(BeautyConfig(smooth=0.9)))
+
+
+def test_beauty_update_while_disabled_does_nothing():
+    player = RecordingPlayer()
+    BeautyController(player).update(BeautyConfig())
+    assert player.commands == []
+
+
+def test_shader_param_names_match_shader_file():
+    shader = Path(service.__file__).parents[1].joinpath("beauty", "beauty.glsl").read_text(encoding="utf-8")
+    for pair in shader_opts(BeautyConfig()).split(","):
+        assert f"//!PARAM {pair.split('=')[0]}" in shader
+
+
+@pytest.fixture
+def fake_pipeline(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "resolve_device", lambda pref: "cpu")
+    monkeypatch.setattr(service.model_manager, "ensure_model", lambda key, endpoint: tmp_path / key)
+    monkeypatch.setattr(
+        service.asr, "transcribe",
+        lambda media, model_dir, device, language, ctx: ([Segment(0, 1, "こんにちは")], "ja"),
+    )
+    media = tmp_path / "movie.mkv"
+    media.write_bytes(b"")
+    return media
+
+
+def test_subtitles_written_next_to_video_for_mpv_autoload(fake_pipeline):
+    out = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    assert out == fake_pipeline.with_name("movie.ja.srt")
+    assert "こんにちは" in out.read_text(encoding="utf-8")
+
+
+def test_same_language_skips_translation(fake_pipeline, monkeypatch):
+    monkeypatch.setattr(service, "build_translator", lambda *a: pytest.fail("不应调用翻译"))
+    out = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(target_language="ja"), "", TaskContext())
+    assert out.suffix == ".srt"
+
+
+def test_translation_produces_bilingual_ass(fake_pipeline, monkeypatch):
+    class FakeTranslator:
+        def translate(self, texts, source, target, ctx):
+            return ["你好" for _ in texts]
+
+    monkeypatch.setattr(service, "build_translator", lambda *a: FakeTranslator())
+    out = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(), "", TaskContext())
+    assert out.name == "movie.ja-zh.ass"
+    assert "你好" in out.read_text(encoding="utf-8")

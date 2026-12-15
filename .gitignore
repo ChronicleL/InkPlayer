@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# 第三方二进制（libmpv 等）与模型不进仓库
+third_party/mpv/*
+!third_party/mpv/README.md
+models/
