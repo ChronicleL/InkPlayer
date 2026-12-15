@@ -65,6 +65,13 @@ class BeautyConfig:
     smooth: float = 0.5
     whiten: float = 0.2
     sharpen: float = 0.0
+    rosy: float = 0.0
+    cool_white: float = 0.0
+    highlight: float = 0.0
+    slim_face: float = 0.0
+    big_eyes: float = 0.0
+    chin_v: float = 0.0
+    slim_nose: float = 0.0
 
 
 @dataclass
@@ -74,7 +81,6 @@ class InterpolationConfig:
 
 
 def _default_lada_command() -> list[str]:
-    # lada-cli 的实际参数待 P5 核实，用户可在设置中修改
     return ["lada-cli", "--input", "{input}", "--output", "{output}"]
 
 
@@ -86,6 +92,7 @@ class DemosaicConfig:
 @dataclass
 class AppConfig:
     hf_endpoint: str = ""  # 空 = HuggingFace 官方；可填 https://hf-mirror.com
+    theme: str = "dark"  # dark | light
     player: PlayerConfig = field(default_factory=PlayerConfig)
     asr: AsrConfig = field(default_factory=AsrConfig)
     translate: TranslateConfig = field(default_factory=TranslateConfig)

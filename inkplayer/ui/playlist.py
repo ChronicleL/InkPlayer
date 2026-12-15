@@ -37,3 +37,9 @@ class PlaylistDock(QDockWidget):
             if self._list.item(row).data(PATH_ROLE) == path:
                 return self._list.item(row + 1).data(PATH_ROLE)
         return None
+
+    def prev_before(self, path: Path) -> Path | None:
+        for row in range(1, self._list.count()):
+            if self._list.item(row).data(PATH_ROLE) == path:
+                return self._list.item(row - 1).data(PATH_ROLE)
+        return None

@@ -5,7 +5,7 @@ import pytest
 
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
 from inkplayer.features.demosaic import lada_runner
-from inkplayer.features.demosaic.lada_runner import build_command, parse_progress, run_demosaic
+from inkplayer.features.demosaic.lada_runner import build_command, parse_progress, resolve_executable, run_demosaic
 
 # 模拟 lada-cli：打印进度并把输入复制到输出
 FAKE_OK = (
@@ -77,3 +77,12 @@ def test_cancel_terminates_process_and_cleans_up(media):
     with pytest.raises(TaskCancelled):
         run_demosaic(media, _template(FAKE_SLOW), ctx)
     assert not list((media.parent / "cache").rglob("*.mp4"))
+
+
+def test_resolve_executable_falls_back_to_extra_paths(monkeypatch, tmp_path):
+    exe = tmp_path / "lada-cli.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(lada_runner, "_extra_search_paths", lambda: [str(tmp_path)])
+    resolved = resolve_executable("lada-cli")
+    assert resolved.lower() == str(exe).lower()

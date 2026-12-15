@@ -23,10 +23,28 @@ MPV_DIR_ENV = "INKPLAYER_MPV_DIR"
 MIN_WIDTH, MIN_HEIGHT = 320, 180
 
 
+def _read_user_env(name: str) -> str:
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        import sys
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                val, _ = winreg.QueryValueEx(key, name)
+                if isinstance(val, str) and val.strip():
+                    os.environ[name] = os.path.expandvars(val.strip())
+                    return os.environ[name]
+    except OSError:
+        pass
+    return ""
+
+
 def _prepend_libmpv_dir() -> None:
-    """python-mpv 在 PATH 中查找 libmpv-2.dll，同时确保嵌入式 VapourSynth DLL 可被 libmpv 找到。"""
+    """python-mpv 在 PATH 中查找 libmpv-2.dll，同时确保嵌入式 VapourSynth 与 vs-mlrt DLL 可被找到。"""
     dirs: list[Path] = [Path(os.environ.get(MPV_DIR_ENV) or DEFAULT_MPV_DIR)]
-    vsmlrt_dir = os.environ.get("INKPLAYER_VSMLRT_DIR")
+    vsmlrt_dir = _read_user_env("INKPLAYER_VSMLRT_DIR")
     if vsmlrt_dir:
         base = Path(vsmlrt_dir)
         dirs.extend([base, base / "vsmlrt-cuda", base / "vsort"])
@@ -104,6 +122,16 @@ class MpvWidget(QWidget):
 
     def toggle_pause(self) -> None:
         self._mpv.pause = not self._mpv.pause
+
+    def stop(self) -> None:
+        self.save_position()
+        self._mpv.command("stop")
+        self.current_path = None
+
+    def toggle_mute(self) -> bool:
+        muted = not bool(self.get_property("mute"))
+        self.set_property("mute", muted)
+        return muted
 
     def seek(self, seconds: float, relative: bool = False) -> None:
         self._mpv.seek(seconds, reference="relative" if relative else "absolute")

@@ -5,17 +5,19 @@ from __future__ import annotations
 import copy
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit,
-    QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from inkplayer.core import model_manager
 from inkplayer.core.config import AppConfig
 from inkplayer.core.gpu import VALID_DEVICE_PREFERENCES
 from inkplayer.features.interpolation.controller import BACKENDS, MAX_MULTIPLIER, MIN_MULTIPLIER
+from inkplayer.ui.theme import THEMES
 
 HWDEC_CHOICES = ("auto-safe", "no", "nvdec", "d3d11va")
 TRANSLATE_BACKENDS = ("offline", "online")
+THEME_LABELS = {"dark": "深色（默认护眼）", "light": "浅色"}
 
 
 def _combo(choices: tuple[str, ...] | list[str], current: str) -> QComboBox:
@@ -46,11 +48,18 @@ class SettingsDialog(QDialog):
     def _general_tab(self) -> QWidget:
         page, form = QWidget(), QFormLayout()
         page.setLayout(form)
+        self._theme = QComboBox()
+        for key in THEMES:
+            self._theme.addItem(THEME_LABELS[key], key)
+        idx = self._theme.findData(self._config.theme)
+        if idx >= 0:
+            self._theme.setCurrentIndex(idx)
         self._hf_endpoint = QLineEdit(self._config.hf_endpoint)
         self._hf_endpoint.setPlaceholderText("留空使用官方，如 https://hf-mirror.com")
         self._hwdec = _combo(HWDEC_CHOICES, self._config.player.hwdec)
         self._screenshot_dir = QLineEdit(self._config.player.screenshot_dir)
         self._screenshot_dir.setPlaceholderText("留空使用 图片/Inkplayer")
+        form.addRow("界面主题", self._theme)
         form.addRow("模型下载地址", self._hf_endpoint)
         form.addRow("硬件解码", self._hwdec)
         form.addRow("截图目录", self._screenshot_dir)
@@ -91,15 +100,35 @@ class SettingsDialog(QDialog):
         return page
 
     def _demosaic_tab(self) -> QWidget:
-        page, form = QWidget(), QFormLayout()
-        page.setLayout(form)
+        page = QWidget()
+        root = QVBoxLayout(page)
+        form = QFormLayout()
         self._demosaic_command = QPlainTextEdit("\n".join(self._config.demosaic.command))
         self._demosaic_command.setPlaceholderText("每行一个参数，{input} / {output} 为占位符")
         form.addRow("处理命令", self._demosaic_command)
+        root.addLayout(form)
+        btn_row = QHBoxLayout()
+        browse_btn = QPushButton("选择 lada-cli.exe...")
+        browse_btn.clicked.connect(self._browse_lada_exe)
+        btn_row.addStretch(1)
+        btn_row.addWidget(browse_btn)
+        root.addLayout(btn_row)
         return page
+
+    def _browse_lada_exe(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "选择 lada-cli 可执行文件", "", "可执行文件 (*.exe);;所有文件 (*)")
+        if not path:
+            return
+        lines = [line.strip() for line in self._demosaic_command.toPlainText().splitlines() if line.strip()]
+        if lines:
+            lines[0] = path
+        else:
+            lines = [path, "--input", "{input}", "--output", "{output}"]
+        self._demosaic_command.setPlainText("\n".join(lines))
 
     def result_config(self) -> AppConfig:
         cfg = self._config
+        cfg.theme = self._theme.currentData() or "dark"
         cfg.hf_endpoint = self._hf_endpoint.text().strip()
         cfg.player.hwdec = self._hwdec.currentText()
         cfg.player.screenshot_dir = self._screenshot_dir.text().strip()

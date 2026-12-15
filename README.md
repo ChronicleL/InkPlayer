@@ -96,9 +96,9 @@
   - **双语字幕**：识别后可一键翻译，生成「译文大字 + 原文小字」的 ASS 双语字幕；离线使用 NLLB-200，也可切换到任意 OpenAI 兼容接口。
   - **即生成即加载**：字幕写在视频同目录（`<文件名>.<语言>.srt / .ass`），生成后自动挂载，下次打开由 mpv 自动加载；源语言与目标语言相同时自动跳过翻译。
 
-- 💄 **GPU 实时美颜**
-  - **mpv GLSL 着色器**：YCbCr 肤色掩码 + 双边滤波磨皮 + 对数曲线美白 + 非肤色区域锐化，只作用于皮肤区域。
-  - **实时调参**：参数面板拖动滑杆即时生效（`glsl-shader-opts`），几乎零额外开销。
+- 💄 **抖音网红风实时美颜**
+  - **肤质光影（GLSL 着色器）**：YCbCr 肤色掩码 + 高频微细节保留磨皮 + 美白 + 冷白奶油肌 + 红润气色 + 立体提亮 + 非肤色锐化，零开销实时调参。
+  - **五官塑形（MediaPipe + 局部液化）**：支持 **瘦脸、大眼、V 下巴、瘦鼻**，并与插帧共用 VapourSynth 管线，拖动滑杆热更新生效；内置「抖音网红风」「清透自然」「纯欲氛围」等一键预设。
 
 - 🎞️ **AI 插帧**
   - **帧不出管线**：通过 mpv 的 `vapoursynth` 滤镜接入 vs-mlrt RIFE，TensorRT FP16 推理，支持 2–4 倍帧率。
@@ -145,7 +145,7 @@ uv sync --extra asr --extra translate --extra interpolation
 ### 3. 启动
 
 ```powershell
-uv run inkplayer                 # 或 uv run python -m inkplayer
+uv run inkplayer                 # 或直接双击根目录 InkPlayer.bat 静默启动
 uv run inkplayer D:\video.mkv    # 直接打开文件
 ```
 

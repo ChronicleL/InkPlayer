@@ -32,6 +32,11 @@ interpolation = [
     "vapoursynth>=74,<=79; sys_platform == 'win32'",
     "vapoursynth-mvtools>=29; sys_platform == 'win32'",
 ]
+# 瘦脸 / 大眼等五官塑形美颜
+beauty = [
+    "mediapipe>=0.10.14",
+    "opencv-python-headless>=4.9",
+]
 
 [project.scripts]
 inkplayer = "inkplayer.app:main"

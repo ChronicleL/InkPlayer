@@ -7,6 +7,7 @@ RIFE 模型随 vs-mlrt 安装，lada 模型随 lada 安装，不在此管理。
 from __future__ import annotations
 
 import logging
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,11 @@ from inkplayer.core.config import models_dir
 logger = logging.getLogger(__name__)
 
 COMPLETE_MARKER = ".complete"
+FACE_LANDMARKER_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+)
+FACE_LANDMARKER_FILENAME = "face_landmarker.task"
+FACE_DOWNLOAD_TIMEOUT_S = 60
 
 
 @dataclass(frozen=True)
@@ -79,4 +85,22 @@ def ensure_model(key: str, endpoint: str = "") -> Path:
         endpoint=endpoint or None,
     )
     (target / COMPLETE_MARKER).write_text(spec.revision or "unpinned", encoding="utf-8")
+    return target
+
+
+def ensure_face_landmarker() -> Path:
+    """确保 MediaPipe 人脸关键点模型已就绪，返回 `.task` 文件路径。"""
+    target = models_dir() / "face-landmarker" / FACE_LANDMARKER_FILENAME
+    if target.is_file() and target.stat().st_size > 0:
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(".task.part")
+    logger.info("下载人脸关键点模型 url=%s", FACE_LANDMARKER_URL)
+    try:
+        with urllib.request.urlopen(FACE_LANDMARKER_URL, timeout=FACE_DOWNLOAD_TIMEOUT_S) as resp:
+            partial.write_bytes(resp.read())
+        partial.replace(target)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
     return target

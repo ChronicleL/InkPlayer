@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
 from collections import deque
 from pathlib import Path
@@ -29,14 +32,57 @@ TERMINATE_TIMEOUT_S = 10
 _PROGRESS_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 
 
+def _extra_search_paths() -> list[str]:
+    """收集尚未同步到当前进程 PATH 的用户环境变量路径与常见安装目录。"""
+    paths: list[str] = []
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            for root, subkey in (
+                (winreg.HKEY_CURRENT_USER, "Environment"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            ):
+                try:
+                    with winreg.OpenKey(root, subkey) as key:
+                        val, _ = winreg.QueryValueEx(key, "Path")
+                        if isinstance(val, str):
+                            paths.extend(os.path.expandvars(p) for p in val.split(";") if p.strip())
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+        for drive in ("D:", "C:"):
+            paths.extend([f"{drive}\\tools\\lada\\lada", f"{drive}\\tools\\lada"])
+    return paths
+
+
+def resolve_executable(executable: str) -> str:
+    """解析可执行程序：优先 PATH，找不到时补充读取 Windows 注册表 Path 与常见目录。"""
+    if Path(executable).parent != Path("."):
+        return executable
+    found = shutil.which(executable)
+    if found:
+        return found
+    extra = _extra_search_paths()
+    if extra:
+        search_path = os.pathsep.join(extra)
+        found = shutil.which(executable, path=search_path)
+        if found:
+            return found
+    return executable
+
+
 def build_command(template: list[str], input_path: Path, output_path: Path) -> list[str]:
     joined = " ".join(template)
     if INPUT_PLACEHOLDER not in joined or OUTPUT_PLACEHOLDER not in joined:
         raise ValueError("去马赛克命令必须包含 {input} 和 {output} 占位符")
-    return [
+    cmd = [
         arg.replace(INPUT_PLACEHOLDER, str(input_path)).replace(OUTPUT_PLACEHOLDER, str(output_path))
         for arg in template
     ]
+    cmd[0] = resolve_executable(cmd[0])
+    return cmd
 
 
 def parse_progress(line: str) -> float | None:
