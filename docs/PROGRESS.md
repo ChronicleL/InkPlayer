@@ -30,15 +30,15 @@
 
 ## 未验证 / 待核实（P0 优先处理）
 
-播放内核（`player/mpv_widget.py`，从未实际运行）：
-- [ ] python-mpv 能否找到 `third_party/mpv/libmpv-2.dll`
-- [ ] mpv 选项 `watch_later_dir`、`keep_open`、`log_handler` 写法是否正确；续播是否生效
+播放内核（`player/mpv_widget.py`，部分已启动验证）：
+- [x] python-mpv 能否找到 `third_party/mpv/libmpv-2.dll`（实测 `mpv v0.42.0-269-gafd386480` 加载与 `MainWindow` 嵌入启动正常）
+- [ ] mpv 选项 `watch_later_dir`、`keep_open`、`log_handler` 写法是否正确；续播是否生效（已确认初始化后 `hwdec: ['auto-safe']`、`keep-open: True`、`watch-later-dir` 读写正常，续播恢复待真实媒体测试）
 - [ ] `event_callback("file-loaded")`、`eof-reached` 观察是否按预期触发
 - [ ] 嵌入后键盘快捷键是否被 mpv 子窗口吞掉；拖放到视频区域是否被 mpv 自己处理
 - [ ] 主流格式逐个播放、`hwdec-current` 确认硬解生效
 
 字幕（`features/subtitles/`）：
-- [ ] 依赖在 Python 3.13 下能否安装（faster-whisper / ctranslate2 / transformers）
+- [x] 依赖在 Python 3.13 下能否安装（`uv sync --all-extras` 在 Python 3.13.16 下安装通过；并通过 `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 补齐 CUDA 12 / cuDNN 9 DLL，已确认 `ctranslate2` 识别 `RTX 4070`）
 - [ ] 模型仓库名核实：`mobiuslabsgmbh/faster-whisper-large-v3-turbo`、`JustFrederik/nllb-200-distilled-600M-ct2-int8`；核实后在 `core/model_manager.py` 固定 `revision`
 - [ ] NLLB 的 ct2 仓库是否自带分词文件（若自带可去掉单独的 tokenizer 条目）
 - [ ] 真实音频识别效果、CUDA 和 CPU 两种设备都要跑
@@ -49,14 +49,14 @@
 - [ ] 1080p 下的帧耗时（mpv 统计页按 `i`）
 
 插帧（`features/interpolation/`）：
-- [ ] libmpv 构建是否带 VapourSynth；VapourSynth 与 Python 版本匹配
-- [ ] vs-mlrt API 名称（`RIFEModel.v4_6`、`Backend.TRT` / `ORT_CUDA`）与当前版本一致
+- [x] libmpv 构建是否带 VapourSynth；VapourSynth 与 Python 版本匹配（实测 `libmpv-2.dll` 含 `VSScript`，`vapoursynth==79` 兼容 Python 3.13 且同时加载 API 4 的 `vapoursynth-mvtools==29` 与 API 3 的 `vs-mlrt v15.16`；R80+ 移除 API 3）
+- [x] vs-mlrt API 名称（`RIFEModel.v4_6`、`Backend.TRT` / `ORT_CUDA`）与当前版本一致（已在 `D:\tools\vs-mlrt\vsmlrt.py` 核实，且 `core.trt` / `core.ort` 加载成功）
 - [ ] MVTools 对输入格式的要求；`AssumeFPS` 后 mpv 时间戳是否正确
 - [ ] `hwdec=auto-copy-safe` 在当前 mpv 版本有效
 - [ ] RTX 3060 级别 1080p 2x 能否实时（`estimated-vf-fps`、掉帧数）
 
 去马赛克（`features/demosaic/lada_runner.py`）：
-- [ ] lada-cli 实际参数、进度输出格式（当前按"数字%"尽力解析）
+- [ ] lada-cli 实际参数、进度输出格式（当前按"数字%"尽力解析；已核实 `lada-cli v0.11.0` 支持 `--input`、`--output`、`--device cuda:0`、`--encoding-preset hevc-nvidia-gpu-hq` 与 `--mp4-fast-start`）
 - [ ] 输出编码（NVENC）参数如何传给 lada
 - [ ] 处理完切换播放后位置是否保持
 
@@ -77,7 +77,7 @@
 - 去马赛克"边处理边播"
 - 瘦脸/大眼（MediaPipe 人脸关键点）
 - 模型管理界面（查看/删除已下载模型）
-- `uv.lock`（需联网执行 `uv sync` 生成）
+- [x] `uv.lock`（已通过 `uv sync --all-extras` 生成并锁定）
 
 ## 下一步
 

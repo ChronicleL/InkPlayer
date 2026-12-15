@@ -3,14 +3,50 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
+import sys
+import sysconfig
 from dataclasses import dataclass
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 NVIDIA_SMI_TIMEOUT_S = 5
 VALID_DEVICE_PREFERENCES = ("auto", "cuda", "cpu")
+_registered_cuda_dirs: list[object] = []
+_cuda_paths_checked = False
+
+
+def ensure_cuda_dll_paths() -> None:
+    """将虚拟环境 nvidia/*/bin 中的 CUDA/cuDNN DLL 目录加入进程搜索路径。"""
+    global _cuda_paths_checked
+    if _cuda_paths_checked or sys.platform != "win32":
+        return
+    _cuda_paths_checked = True
+
+    purelib = sysconfig.get_path("purelib")
+    if not purelib:
+        return
+    nvidia_dir = Path(purelib) / "nvidia"
+    if not nvidia_dir.is_dir():
+        return
+
+    bin_dirs = sorted(p for p in nvidia_dir.glob("*/bin") if p.is_dir())
+    if not bin_dirs:
+        return
+
+    current_path = os.environ.get("PATH", "")
+    extra = [str(p) for p in bin_dirs if str(p) not in current_path]
+    if extra:
+        os.environ["PATH"] = os.pathsep.join(extra) + (os.pathsep + current_path if current_path else "")
+
+    for bin_dir in bin_dirs:
+        try:
+            _registered_cuda_dirs.append(os.add_dll_directory(str(bin_dir)))
+        except OSError as exc:
+            logger.warning("注册 CUDA DLL 目录失败 %s: %s", bin_dir, exc)
 
 
 @dataclass(frozen=True)
@@ -53,6 +89,7 @@ def detect_nvidia_gpu() -> GpuInfo | None:
 
 def ctranslate2_cuda_available() -> bool:
     """faster-whisper / NLLB 都基于 CTranslate2，以它能否看到 CUDA 设备为准。"""
+    ensure_cuda_dll_paths()
     try:
         import ctranslate2
     except ImportError:

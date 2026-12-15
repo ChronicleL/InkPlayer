@@ -5,6 +5,9 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+.env*
+*.db*
+*.sqlite*
 
 # 第三方二进制（libmpv 等）与模型不进仓库
 third_party/mpv/*

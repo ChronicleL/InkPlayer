@@ -24,10 +24,24 @@ MIN_WIDTH, MIN_HEIGHT = 320, 180
 
 
 def _prepend_libmpv_dir() -> None:
-    """python-mpv 在 PATH 中查找 libmpv-2.dll，导入前把放置目录加进去。"""
-    mpv_dir = Path(os.environ.get(MPV_DIR_ENV) or DEFAULT_MPV_DIR)
-    if mpv_dir.is_dir():
-        os.environ["PATH"] = str(mpv_dir) + os.pathsep + os.environ.get("PATH", "")
+    """python-mpv 在 PATH 中查找 libmpv-2.dll，同时确保嵌入式 VapourSynth DLL 可被 libmpv 找到。"""
+    dirs: list[Path] = [Path(os.environ.get(MPV_DIR_ENV) or DEFAULT_MPV_DIR)]
+    vsmlrt_dir = os.environ.get("INKPLAYER_VSMLRT_DIR")
+    if vsmlrt_dir:
+        base = Path(vsmlrt_dir)
+        dirs.extend([base, base / "vsmlrt-cuda", base / "vsort"])
+    try:
+        import importlib.util
+        spec = importlib.util.find_spec("vapoursynth")
+        if spec and spec.origin:
+            dirs.append(Path(spec.origin).parent)
+    except Exception:
+        pass
+
+    current_path = os.environ.get("PATH", "")
+    prepend = [str(d) for d in dirs if d.is_dir() and str(d) not in current_path]
+    if prepend:
+        os.environ["PATH"] = os.pathsep.join(prepend) + (os.pathsep + current_path if current_path else "")
 
 
 class MpvWidget(QWidget):

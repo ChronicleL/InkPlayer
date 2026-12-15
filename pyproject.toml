@@ -11,14 +11,25 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 语音识别：faster-whisper 自带 ctranslate2、PyAV、huggingface_hub
-asr = ["faster-whisper>=1.1"]
+# 语音识别：faster-whisper 自带 ctranslate2、PyAV、huggingface_hub；Windows 附带 CUDA 12 / cuDNN 9 运行库
+asr = [
+    "faster-whisper>=1.1",
+    "nvidia-cublas-cu12<=12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12<=9.9.0.52; sys_platform == 'win32'",
+]
 # 离线翻译：NLLB-200 (CTranslate2) + HF 分词器
 translate = [
     "ctranslate2>=4.4",
     "transformers>=4.44",
     "sentencepiece>=0.2",
     "huggingface_hub>=0.24",
+    "nvidia-cublas-cu12<=12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12<=9.9.0.52; sys_platform == 'win32'",
+]
+# 插帧：VapourSynth <= 79（兼容 vs-mlrt API 3 插件）+ MVTools
+interpolation = [
+    "vapoursynth>=74,<=79; sys_platform == 'win32'",
+    "vapoursynth-mvtools>=29; sys_platform == 'win32'",
 ]
 
 [project.scripts]

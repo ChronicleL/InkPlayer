@@ -6,6 +6,7 @@ import pytest
 
 from inkplayer.core.cancellation import TaskContext
 from inkplayer.core.config import AsrConfig, BeautyConfig, TranslateConfig
+from inkplayer.core import gpu
 from inkplayer.core.gpu import parse_nvidia_smi_output, resolve_device
 from inkplayer.features.beauty.controller import BeautyController, shader_opts
 from inkplayer.features.subtitles import service
@@ -23,6 +24,24 @@ def test_explicit_device_is_respected_and_typos_rejected():
     assert resolve_device("cpu") == "cpu"
     with pytest.raises(ValueError):
         resolve_device("gpu")
+
+
+def test_ensure_cuda_dll_paths_registers_nvidia_bin_once(monkeypatch, tmp_path):
+    bin_dir = tmp_path / "nvidia" / "cublas" / "bin"
+    bin_dir.mkdir(parents=True)
+    added = []
+    monkeypatch.setattr(gpu, "_cuda_paths_checked", False)
+    monkeypatch.setattr(gpu, "_registered_cuda_dirs", [])
+    monkeypatch.setattr(gpu.sys, "platform", "win32")
+    monkeypatch.setattr(gpu.sysconfig, "get_path", lambda name: str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(gpu.os, "add_dll_directory", lambda p: added.append(p) or object(), raising=False)
+
+    gpu.ensure_cuda_dll_paths()
+    gpu.ensure_cuda_dll_paths()
+
+    assert added == [str(bin_dir)]
+    assert str(bin_dir) in gpu.os.environ["PATH"]
 
 
 class RecordingPlayer:

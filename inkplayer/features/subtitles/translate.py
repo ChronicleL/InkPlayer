@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from inkplayer.core.cancellation import TaskContext
+from inkplayer.core.gpu import ensure_cuda_dll_paths
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ def _batches(items: list[str], size: int):
 
 class NllbTranslator:
     def __init__(self, model_dir: Path, tokenizer_dir: Path, device: str) -> None:
+        ensure_cuda_dll_paths()
         import ctranslate2
 
         self._translator = ctranslate2.Translator(str(model_dir), device=device)

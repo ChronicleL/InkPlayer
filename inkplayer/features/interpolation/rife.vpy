@@ -21,6 +21,19 @@ if BACKEND == "mvtools":
     forward = core.mv.Analyse(sup, isb=False)
     clip = core.mv.FlowFPS(clip, sup, backward, forward, num=out_fps.numerator, den=out_fps.denominator)
 else:
+    import os
+    import sys
+
+    vsmlrt_dir = os.environ.get("INKPLAYER_VSMLRT_DIR")
+    if vsmlrt_dir and os.path.isdir(vsmlrt_dir):
+        if vsmlrt_dir not in sys.path:
+            sys.path.insert(0, vsmlrt_dir)
+        plugin_name = "vstrt.dll" if BACKEND == "trt" else "vsort.dll"
+        ns = "trt" if BACKEND == "trt" else "ort"
+        plugin_path = os.path.join(vsmlrt_dir, plugin_name)
+        if not hasattr(core, ns) and os.path.isfile(plugin_path):
+            core.std.LoadPlugin(plugin_path)
+
     from vsmlrt import RIFE, Backend, RIFEModel
 
     backend = Backend.TRT(fp16=True) if BACKEND == "trt" else Backend.ORT_CUDA(fp16=True)
