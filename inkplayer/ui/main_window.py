@@ -484,11 +484,20 @@ class MainWindow(QMainWindow):
 
     def _open_beauty_panel(self) -> None:
         if self._beauty_panel is None:
-            self._beauty_panel = BeautyPanel(self._config.beauty, self)
+            self._beauty_panel = BeautyPanel(self._config.beauty, self._config.custom_beauty, self)
             self._beauty_panel.setStyleSheet(build_stylesheet(self._config.theme))
             self._beauty_panel.params_changed.connect(self._on_beauty_params)
+            self._beauty_panel.custom_saved.connect(self._on_custom_beauty_saved)
         self._beauty_panel.show()
         self._beauty_panel.raise_()
+
+    def _on_custom_beauty_saved(self, params: BeautyConfig) -> None:
+        self._config.custom_beauty = params
+        try:
+            save_config(self._config)
+        except OSError:
+            logger.exception("保存自定义美颜参数失败")
+        self._show_status_message("已保存当前参数到「自定义」美颜组")
 
     def _on_beauty_params(self, params: BeautyConfig) -> None:
         self._config.beauty = params

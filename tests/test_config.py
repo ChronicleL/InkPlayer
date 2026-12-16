@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from inkplayer.core.config import AppConfig, ConfigError, load_config, save_config
+from inkplayer.core.config import AppConfig, BeautyConfig, ConfigError, load_config, save_config
 
 
 def test_missing_file_gives_defaults(tmp_path):
@@ -17,6 +17,7 @@ def test_old_config_missing_new_fields_still_loads(tmp_path):
     assert cfg.asr.device == "cpu"
     assert cfg.asr.model == AppConfig().asr.model
     assert cfg.interpolation == AppConfig().interpolation
+    assert cfg.custom_beauty == AppConfig().custom_beauty
 
 
 def test_wrong_type_fails_loudly_with_field_name(tmp_path):
@@ -44,5 +45,6 @@ def test_save_then_load_round_trip(tmp_path):
     cfg = AppConfig()
     cfg.translate.backend = "online"
     cfg.demosaic.command = ["lada-cli", "{input}", "{output}", "--fp16"]
+    cfg.custom_beauty = BeautyConfig(smooth=0.66, contrast=0.25)
     save_config(cfg, path)
     assert load_config(path) == cfg

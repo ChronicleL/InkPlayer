@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from inkplayer.core.config import BeautyConfig, InterpolationConfig
 from inkplayer.features import video_pipeline
@@ -105,13 +106,29 @@ def test_beauty_panel_control_bar_and_playlist_offscreen(monkeypatch):
     from inkplayer.ui.title_bar import TitleBar
 
     app = QApplication.instance() or QApplication(sys.argv)
-    panel = BeautyPanel(BeautyConfig())
+    custom = BeautyConfig(smooth=0.61, contrast=0.33, slim_face=0.19)
+    panel = BeautyPanel(BeautyConfig(), custom_params=custom)
     emitted = []
+    saved = []
     panel.params_changed.connect(emitted.append)
+    panel.custom_saved.connect(saved.append)
+
     oxygen = next(p for p in PRESETS if p.key == "oxygen")
     panel.apply_preset(oxygen)
     assert emitted[-1] == oxygen.config
     assert oxygen.config.slim_face <= 0.30
+
+    # 修改部分参数并存为自定义，再切到复位，然后点自定义恢复
+    panel._sliders["smooth"].setValue(77)
+    panel.save_as_custom()
+    assert saved[-1].smooth == pytest.approx(0.77)
+
+    reset_p = next(p for p in PRESETS if p.key == "reset")
+    panel.apply_preset(reset_p)
+    assert emitted[-1].smooth == 0.0
+
+    panel.apply_custom()
+    assert emitted[-1].smooth == pytest.approx(0.77)
 
     bar = ControlBar()
     bar.apply_theme("light")

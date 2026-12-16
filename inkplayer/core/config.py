@@ -98,6 +98,7 @@ class AppConfig:
     asr: AsrConfig = field(default_factory=AsrConfig)
     translate: TranslateConfig = field(default_factory=TranslateConfig)
     beauty: BeautyConfig = field(default_factory=BeautyConfig)
+    custom_beauty: BeautyConfig = field(default_factory=BeautyConfig)
     interpolation: InterpolationConfig = field(default_factory=InterpolationConfig)
     demosaic: DemosaicConfig = field(default_factory=DemosaicConfig)
 
