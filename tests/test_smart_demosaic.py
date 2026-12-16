@@ -71,3 +71,69 @@ def test_smart_demosaic_falls_back_to_full_on_high_coverage(monkeypatch, tmp_pat
     assert res.status == "exported"
     assert res.output == tmp_path / "heavy_demosaic.mp4"
     assert len(called) == 1
+
+
+def test_smart_demosaic_uses_concat_filter_for_partial_segments(monkeypatch, tmp_path):
+    media = tmp_path / "movie.mp4"
+    media.write_bytes(b"movie")
+    probe = VideoProbeInfo(duration=40.0, fps=Fraction(30, 1), width=1280, height=720, codec_name="h264", has_audio=True)
+    ref_probe = VideoProbeInfo(duration=7.0, fps=Fraction(30, 1), width=1280, height=720, codec_name="hevc", has_audio=False)
+
+    monkeypatch.setattr(smart_runner.model_manager, "ensure_model", lambda *_a: tmp_path)
+    monkeypatch.setattr(smart_runner, "scan_mosaic_segments", lambda *_a, **_kw: ([MosaicSegment(10.0, 17.0)], probe))
+    monkeypatch.setattr(smart_runner, "resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(smart_runner, "detect_nvidia_gpu", lambda: None)
+    monkeypatch.setattr(smart_runner, "probe_video", lambda *_a: ref_probe)
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: None)
+    monkeypatch.setattr(smart_runner, "run_demosaic", lambda src, cmd, ctx, output_path=None: output_path)
+
+    concat_calls = []
+
+    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None):
+        concat_calls.append((inputs, codec, audio_source))
+        out_file.write_bytes(b"joined-mp4")
+
+    monkeypatch.setattr(smart_runner, "_concat_filter_chunk", fake_concat)
+
+    res = run_smart_demosaic(media, ["lada-cli", "--input", "{input}", "--output", "{output}"], TaskContext())
+    assert res.status == "exported"
+    assert res.output is not None and res.output.read_bytes() == b"joined-mp4"
+    assert len(concat_calls) == 1
+    inputs, codec, audio_src = concat_calls[0]
+    # 3 段时间轴：0..10s(原片), 10..17s(去码输出), 17..40s(原片)
+    assert len(inputs) == 3
+    assert inputs[0][1:] == (0.0, 10.0)
+    assert inputs[1][1:] == (None, None)
+    assert inputs[2][1:] == (17.0, 23.0)
+    assert codec == "libx265"
+    assert audio_src == media
+
+
+def test_smart_demosaic_batches_when_timeline_exceeds_max_inputs(monkeypatch, tmp_path):
+    media = tmp_path / "many.mp4"
+    media.write_bytes(b"many")
+    probe = VideoProbeInfo(duration=200.0, fps=Fraction(30, 1), width=1280, height=720, codec_name="h264", has_audio=False)
+    ref_probe = VideoProbeInfo(duration=2.0, fps=Fraction(30, 1), width=1280, height=720, codec_name="hevc", has_audio=False)
+
+    segs = [MosaicSegment(float(i * 15 + 5), float(i * 15 + 7)) for i in range(12)]  # 25 段 (> MAX_CONCAT_INPUTS=20)
+    monkeypatch.setattr(smart_runner.model_manager, "ensure_model", lambda *_a: tmp_path)
+    monkeypatch.setattr(smart_runner, "scan_mosaic_segments", lambda *_a, **_kw: (segs, probe))
+    monkeypatch.setattr(smart_runner, "resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(smart_runner, "detect_nvidia_gpu", lambda: None)
+    monkeypatch.setattr(smart_runner, "probe_video", lambda *_a: ref_probe)
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: None)
+    monkeypatch.setattr(smart_runner, "run_demosaic", lambda src, cmd, ctx, output_path=None: output_path)
+
+    batch_sizes = []
+
+    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None):
+        batch_sizes.append(len(inputs))
+        out_file.write_bytes(b"batch")
+
+    monkeypatch.setattr(smart_runner, "_concat_filter_chunk", fake_concat)
+
+    res = run_smart_demosaic(media, ["lada-cli", "--input", "{input}", "--output", "{output}"], TaskContext())
+    assert res.status == "exported"
+    assert res.output is not None and res.output.exists()
+    # 25 段按 MAX_CONCAT_INPUTS=20 分为 2 批 (20 + 5)，再终合 (2)
+    assert batch_sizes == [20, 5, 2]

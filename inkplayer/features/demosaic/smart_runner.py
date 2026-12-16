@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 SMART_FULL_FALLBACK_RATIO = 0.75
 MIN_CHUNK_DURATION_S = 0.08
+MAX_CONCAT_INPUTS = 20
 MODE_SMART = "smart"
 MODE_FULL = "full"
 
@@ -107,6 +108,47 @@ def _sub_context(parent_ctx: TaskContext, base: float, span: float, prefix: str)
     return TaskContext(report_callback=report, cancel_event=parent_ctx.cancel_event)
 
 
+def _concat_filter_chunk(
+    ffmpeg: str,
+    inputs: list[tuple[Path, float | None, float | None]],
+    ref_probe: VideoProbeInfo,
+    work_dir: Path,
+    out_file: Path,
+    encode_codec: str,
+    encode_opts: list[str],
+    ctx: TaskContext,
+    *,
+    audio_source: Path | None = None,
+) -> None:
+    """通过 FFmpeg concat 滤镜独立解码各片段后统一单遍重编码，彻底避免不同编码器直拷拼接花屏。"""
+    cmd: list[str] = [ffmpeg, "-y"]
+    filter_lines: list[str] = []
+    fps_expr = f"{ref_probe.fps.numerator}/{ref_probe.fps.denominator}"
+    for idx, (path, ss, dur) in enumerate(inputs):
+        if ss is not None and dur is not None:
+            cmd += ["-ss", f"{ss:.6f}", "-t", f"{dur:.6f}"]
+        cmd += ["-i", str(path)]
+        filter_lines.append(
+            f"[{idx}:v]scale={ref_probe.width}:{ref_probe.height}:force_original_aspect_ratio=disable,"
+            f"setsar=1,fps={fps_expr},format={ref_probe.pix_fmt},setpts=PTS-STARTPTS[v{idx}]"
+        )
+
+    joined_inputs = "".join(f"[v{i}]" for i in range(len(inputs)))
+    filter_lines.append(f"{joined_inputs}concat=n={len(inputs)}:v=1:a=0[vout]")
+    filter_graph = ";".join(filter_lines)
+
+    audio_idx: int | None = None
+    if audio_source is not None:
+        audio_idx = len(inputs)
+        cmd += ["-i", str(audio_source)]
+
+    cmd += ["-filter_complex", filter_graph, "-map", "[vout]"]
+    if audio_idx is not None:
+        cmd += ["-map", f"{audio_idx}:a?", "-c:a", "copy"]
+    cmd += ["-c:v", encode_codec, *encode_opts, "-pix_fmt", ref_probe.pix_fmt, "-movflags", "+faststart", str(out_file)]
+    _run_ffmpeg(cmd, ctx)
+
+
 def run_smart_demosaic(
     media_path: Path,
     command_template: list[str],
@@ -177,47 +219,45 @@ def run_smart_demosaic(
             part_files[tl_idx] = run_demosaic(seg_in, command_template, seg_ctx, output_path=seg_out)
             seg_in.unlink(missing_ok=True)
 
-        # 第 3 步：按去码段编码参数导出无码段，拼合并保留原视频音轨
+        # 第 3 步：使用 concat 滤镜统一重编码打包，消除跨编码器切片花屏并完整保留原音轨
         ref_probe: VideoProbeInfo = probe_video(part_files[mosaic_indices[0]])
-        clean_codec, clean_opts = _pick_encoder(ref_probe.codec_name, has_gpu, quality_qp=20)
-        clean_indices = [idx for idx, (is_m, _, _) in enumerate(timeline) if not is_m]
-        clean_span = 0.14 / max(1, len(clean_indices))
+        out_codec, out_opts = _pick_encoder(ref_probe.codec_name, has_gpu, quality_qp=18)
 
-        for c_idx, tl_idx in enumerate(clean_indices):
-            _, c_start, c_end = timeline[tl_idx]
-            c_dur = c_end - c_start
-            ctx.report(0.80 + c_idx * clean_span, f"第 3 步 · 准备无码段 {c_idx + 1}/{len(clean_indices)}")
-            clean_file = work_dir / f"clean_{tl_idx}.mp4"
-            _run_ffmpeg(
-                [
-                    ffmpeg, "-y", "-ss", f"{c_start:.6f}", "-i", str(media_path),
-                    "-t", f"{c_dur:.6f}", "-an",
-                    "-c:v", clean_codec, *clean_opts,
-                    "-pix_fmt", ref_probe.pix_fmt,
-                    "-r", f"{ref_probe.fps.numerator}/{ref_probe.fps.denominator}",
-                    "-video_track_timescale", str(ref_probe.timescale),
-                    str(clean_file),
-                ],
-                ctx,
-            )
-            part_files[tl_idx] = clean_file
-
-        ctx.report(0.95, "第 3 步 · 合并片段并复用原音轨")
-        concat_txt = work_dir / "concat.txt"
-        lines = [f"file '{part_files[idx].name}'" for idx in range(len(timeline))]
-        concat_txt.write_text("\n".join(lines), encoding="utf-8")
+        timeline_inputs: list[tuple[Path, float | None, float | None]] = []
+        for idx, (is_m, s_t, e_t) in enumerate(timeline):
+            if is_m:
+                timeline_inputs.append((part_files[idx], None, None))
+            else:
+                timeline_inputs.append((media_path, s_t, e_t - s_t))
 
         ext = target.suffix or ".mp4"
         partial = target.with_name(f".{target.stem}.{uuid.uuid4().hex[:6]}.partial{ext}")
-        mux_cmd = [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt)]
-        if orig_probe.has_audio:
-            mux_cmd += ["-i", str(media_path), "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy"]
-        else:
-            mux_cmd += ["-map", "0:v:0", "-c:v", "copy"]
-        mux_cmd += ["-movflags", "+faststart", str(partial)]
-
+        ctx.report(0.82, "第 3 步 · 统一编码并合并原音轨")
         try:
-            _run_ffmpeg(mux_cmd, ctx)
+            if len(timeline_inputs) <= MAX_CONCAT_INPUTS:
+                _concat_filter_chunk(
+                    ffmpeg, timeline_inputs, ref_probe, work_dir, partial,
+                    out_codec, out_opts, ctx,
+                    audio_source=media_path if orig_probe.has_audio else None,
+                )
+            else:
+                # 片段极多时分批汇总成少数大段，再终合单遍输出（避免超长命令与过多句柄）
+                batches: list[tuple[Path, float | None, float | None]] = []
+                total_batches = (len(timeline_inputs) + MAX_CONCAT_INPUTS - 1) // MAX_CONCAT_INPUTS
+                for b_idx, start_i in enumerate(range(0, len(timeline_inputs), MAX_CONCAT_INPUTS)):
+                    ctx.report(0.82 + 0.12 * (b_idx / total_batches), f"第 3 步 · 合并批次 {b_idx + 1}/{total_batches}")
+                    batch_out = work_dir / f"batch_{b_idx}.mp4"
+                    _concat_filter_chunk(
+                        ffmpeg, timeline_inputs[start_i:start_i + MAX_CONCAT_INPUTS],
+                        ref_probe, work_dir, batch_out, out_codec, out_opts, ctx,
+                    )
+                    batches.append((batch_out, None, None))
+                ctx.report(0.95, "第 3 步 · 封装最终视频与原音轨")
+                _concat_filter_chunk(
+                    ffmpeg, batches, ref_probe, work_dir, partial,
+                    out_codec, out_opts, ctx,
+                    audio_source=media_path if orig_probe.has_audio else None,
+                )
             partial.replace(target)
         except BaseException:
             partial.unlink(missing_ok=True)
