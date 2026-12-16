@@ -27,7 +27,8 @@ def shader_opts(params: BeautyConfig) -> str:
         f"beauty_sharpen={params.sharpen:.3f},"
         f"beauty_rosy={params.rosy:.3f},"
         f"beauty_cool_white={params.cool_white:.3f},"
-        f"beauty_highlight={params.highlight:.3f}"
+        f"beauty_highlight={params.highlight:.3f},"
+        f"beauty_contrast={params.contrast:.3f}"
     )
 
 

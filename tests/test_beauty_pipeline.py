@@ -1,13 +1,11 @@
-"""抖音风美颜、五官液化变形、统一视频管线与现代控制栏 UI 单测。"""
+"""轻美颜、无叠加五官微调、统一视频管线与 PotPlayer 风格 UI 单测。"""
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from inkplayer.core.config import BeautyConfig, InterpolationConfig
 from inkplayer.features import video_pipeline
@@ -63,18 +61,15 @@ def test_video_pipeline_coordinates_face_shaping_and_interpolation(tmp_path, mon
     assert ctrl.interp_enabled is True
     assert player.props["hwdec"] == "auto-copy-safe"
 
-    # 关闭插帧但保留五官塑形，hwdec 保持 auto-copy-safe
     ctrl.disable_interpolation()
     assert player.props["hwdec"] == "auto-copy-safe"
 
-    # 再关闭五官塑形，恢复最初保存的 hwdec
     ctrl.set_face_shaping(False, None, None)
     assert player.props["hwdec"] == ["auto-safe"]
 
 
-def test_warp_frame_with_landmarks_modifies_face_pixels():
+def test_warp_frame_with_landmarks_modifies_face_pixels_gently():
     img = np.zeros((240, 320, 3), dtype=np.uint8)
-    # 构造棋盘格纹理以便验证像素位移
     img[::16, :] = 255
     img[:, ::16] = 255
     pts = np.zeros((478, 2), dtype=np.float32)
@@ -83,30 +78,40 @@ def test_warp_frame_with_landmarks_modifies_face_pixels():
         pts[i] = [130.0, 100.0]
     for i in (362, 263, 386, 374):
         pts[i] = [190.0, 100.0]
-    pts[1] = [160.0, 120.0]
-    pts[4] = [160.0, 125.0]
+    pts[132] = [108.0, 125.0]
+    pts[172] = [115.0, 150.0]
+    pts[361] = [212.0, 125.0]
+    pts[397] = [205.0, 150.0]
     pts[152] = [160.0, 180.0]
-    pts[234] = [105.0, 125.0]
-    pts[454] = [215.0, 125.0]
+    pts[129] = [148.0, 132.0]
+    pts[358] = [172.0, 132.0]
 
-    out = warp_frame_with_landmarks(img, [pts], {"slim_face": 0.6, "big_eyes": 0.5, "chin_v": 0.3, "slim_nose": 0.3})
+    out = warp_frame_with_landmarks(
+        img, [pts], {"slim_face": 0.20, "big_eyes": 0.15, "chin_v": 0.10, "slim_nose": 0.10}
+    )
     assert out.shape == img.shape and out.dtype == img.dtype
     assert not np.array_equal(out, img)
+    # 轻微形变下，整图平均像素差异应保持极克制（避免大面积夸张拉扯）
+    mean_diff = float(np.abs(out.astype(np.int16) - img.astype(np.int16)).mean())
+    assert mean_diff < 8.0
 
 
-def test_beauty_panel_and_control_bar_offscreen(monkeypatch):
+def test_beauty_panel_control_bar_and_playlist_offscreen(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     from inkplayer.ui.beauty_panel import BeautyPanel
     from inkplayer.ui.control_bar import ControlBar
+    from inkplayer.ui.playlist import PlaylistDock
+    from inkplayer.ui.title_bar import TitleBar
 
     app = QApplication.instance() or QApplication(sys.argv)
     panel = BeautyPanel(BeautyConfig())
     emitted = []
     panel.params_changed.connect(emitted.append)
-    douyin = next(p for p in PRESETS if p.key == "douyin")
-    panel.apply_preset(douyin)
-    assert emitted[-1] == douyin.config
+    oxygen = next(p for p in PRESETS if p.key == "oxygen")
+    panel.apply_preset(oxygen)
+    assert emitted[-1] == oxygen.config
+    assert oxygen.config.slim_face <= 0.15
 
     bar = ControlBar()
     bar.apply_theme("light")
@@ -115,5 +120,17 @@ def test_beauty_panel_and_control_bar_offscreen(monkeypatch):
     bar.set_position(30.0)
     bar.set_paused(False)
     bar.set_muted(True)
+
+    playlist = PlaylistDock()
+    playlist.add_paths([Path("a.mp4"), Path("b.mp4")])
+    assert playlist.next_after(Path("a.mp4")) == Path("b.mp4")
+    assert playlist.prev_before(Path("b.mp4")) == Path("a.mp4")
+
+    title_bar = TitleBar()
+    title_bar.set_title("demo.mp4")
+    title_bar.apply_theme("dark")
+
     bar.close()
     panel.close()
+    playlist.close()
+    title_bar.close()

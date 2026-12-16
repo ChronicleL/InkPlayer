@@ -5,8 +5,9 @@ from __future__ import annotations
 import copy
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from inkplayer.core import model_manager
@@ -18,6 +19,15 @@ from inkplayer.ui.theme import THEMES
 HWDEC_CHOICES = ("auto-safe", "no", "nvdec", "d3d11va")
 TRANSLATE_BACKENDS = ("offline", "online")
 THEME_LABELS = {"dark": "深色（默认护眼）", "light": "浅色"}
+DEMOSAIC_SPEED_PROFILES: tuple[tuple[str, list[str]], ...] = (
+    ("高画质推荐（HEVC NVENC HQ）", ["--encoding-preset", "hevc-nvidia-gpu-hq"]),
+    ("均衡提速（HEVC NVENC Balanced）", ["--encoding-preset", "hevc-nvidia-gpu-balanced"]),
+    ("极速导出（H.264 NVENC Fast）", ["--encoding-preset", "h264-nvidia-gpu-fast"]),
+    (
+        "轻量修复（DeepMosaics + H.264 Fast，画质略降但更快）",
+        ["--mosaic-restoration-model", "deepmosaics", "--encoding-preset", "h264-nvidia-gpu-fast"],
+    ),
+)
 
 
 def _combo(choices: tuple[str, ...] | list[str], current: str) -> QComboBox:
@@ -103,10 +113,32 @@ class SettingsDialog(QDialog):
         page = QWidget()
         root = QVBoxLayout(page)
         form = QFormLayout()
+
+        self._demosaic_profile = QComboBox()
+        for label, _ in DEMOSAIC_SPEED_PROFILES:
+            self._demosaic_profile.addItem(label)
+        apply_profile_btn = QPushButton("应用预设")
+        apply_profile_btn.clicked.connect(self._apply_demosaic_profile)
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(self._demosaic_profile, 1)
+        profile_row.addWidget(apply_profile_btn)
+        form.addRow("速度预设", profile_row)
+
+        self._fast_start_chk = QCheckBox("启用 --mp4-fast-start（支持边导边播）")
+        self._fast_start_chk.setChecked("--mp4-fast-start" in self._config.demosaic.command)
+        self._fast_start_chk.toggled.connect(self._toggle_fast_start_arg)
+        form.addRow("", self._fast_start_chk)
+
         self._demosaic_command = QPlainTextEdit("\n".join(self._config.demosaic.command))
         self._demosaic_command.setPlaceholderText("每行一个参数，{input} / {output} 为占位符")
         form.addRow("处理命令", self._demosaic_command)
         root.addLayout(form)
+
+        tip = QLabel("注：lada 主要耗时在神经网络推理，切换为 H.264 Fast 可减少编码开销。")
+        tip.setObjectName("hintLabel")
+        tip.setWordWrap(True)
+        root.addWidget(tip)
+
         btn_row = QHBoxLayout()
         browse_btn = QPushButton("选择 lada-cli.exe...")
         browse_btn.clicked.connect(self._browse_lada_exe)
@@ -114,6 +146,25 @@ class SettingsDialog(QDialog):
         btn_row.addWidget(browse_btn)
         root.addLayout(btn_row)
         return page
+
+    def _apply_demosaic_profile(self) -> None:
+        idx = self._demosaic_profile.currentIndex()
+        if not (0 <= idx < len(DEMOSAIC_SPEED_PROFILES)):
+            return
+        extra = DEMOSAIC_SPEED_PROFILES[idx][1]
+        lines = [line.strip() for line in self._demosaic_command.toPlainText().splitlines() if line.strip()]
+        exe = lines[0] if lines else "lada-cli"
+        new_lines = [exe, "--input", "{input}", "--output", "{output}", *extra]
+        if self._fast_start_chk.isChecked():
+            new_lines.append("--mp4-fast-start")
+        self._demosaic_command.setPlainText("\n".join(new_lines))
+
+    def _toggle_fast_start_arg(self, checked: bool) -> None:
+        lines = [line.strip() for line in self._demosaic_command.toPlainText().splitlines() if line.strip()]
+        lines = [l for l in lines if l != "--mp4-fast-start"]
+        if checked:
+            lines.append("--mp4-fast-start")
+        self._demosaic_command.setPlainText("\n".join(lines))
 
     def _browse_lada_exe(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择 lada-cli 可执行文件", "", "可执行文件 (*.exe);;所有文件 (*)")

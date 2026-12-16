@@ -1,4 +1,4 @@
-"""美颜参数面板（非模态）：一键网红风预设 + 肤质光影 / 五官塑形分组实时调参。"""
+"""轻美颜参数面板（非模态）：自然轻美颜预设 + 肤质光影 / 克制五官微调分组滑杆。"""
 
 from __future__ import annotations
 
@@ -20,17 +20,17 @@ class BeautyPanel(QDialog):
 
     def __init__(self, params: BeautyConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("美颜与五官塑形")
-        self.setMinimumWidth(420)
+        self.setWindowTitle("轻美颜与自然微调")
+        self.setMinimumWidth(460)
         self._params = params
         self._sliders: dict[str, QSlider] = {}
         self._value_labels: dict[str, QLabel] = {}
 
         root = QVBoxLayout(self)
-        root.setSpacing(10)
+        root.setSpacing(8)
 
         preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
+        preset_row.setSpacing(5)
         for preset in PRESETS:
             btn = QPushButton(preset.label)
             btn.setObjectName("presetBtn")
@@ -39,13 +39,13 @@ class BeautyPanel(QDialog):
             preset_row.addWidget(btn)
         root.addLayout(preset_row)
 
-        root.addWidget(self._section_label("肤质与光影（GPU 着色器 · 零开销实时）"))
+        root.addWidget(self._section_label("肤质、光影与对比度（GPU 着色器 · 推荐低中强度）"))
         root.addLayout(self._build_group(SKIN_FIELDS))
 
-        root.addWidget(self._section_label("五官塑形（人脸识别 · 实时微调）"))
+        root.addWidget(self._section_label("五官比例微调（人脸识别 · 建议 5%-18% 自然区间）"))
         root.addLayout(self._build_group(SHAPE_FIELDS))
 
-        hint = QLabel("提示：首次把瘦脸/大眼调到大于 0 时，将自动加载约 3.6 MB 人脸关键点模型。")
+        hint = QLabel("提示：各项参数已做防夸张限幅；首次开启五官微调时将自动加载人脸关键点模型。")
         hint.setObjectName("hintLabel")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -58,7 +58,7 @@ class BeautyPanel(QDialog):
     def _build_group(self, fields: tuple[tuple[str, str, str], ...]) -> QGridLayout:
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(6)
+        grid.setVerticalSpacing(5)
         for row, (name, label, tip) in enumerate(fields):
             name_lbl = QLabel(label)
             name_lbl.setToolTip(tip)
@@ -69,7 +69,7 @@ class BeautyPanel(QDialog):
             slider.setValue(val)
             val_lbl = QLabel(f"{val:3d}%")
             val_lbl.setObjectName("timeLabel")
-            val_lbl.setMinimumWidth(42)
+            val_lbl.setMinimumWidth(40)
             slider.valueChanged.connect(lambda v, n=name: self._on_change(n, v))
             self._sliders[name] = slider
             self._value_labels[name] = val_lbl

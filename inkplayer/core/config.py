@@ -62,16 +62,17 @@ class TranslateConfig:
 
 @dataclass
 class BeautyConfig:
-    smooth: float = 0.5
-    whiten: float = 0.2
-    sharpen: float = 0.0
-    rosy: float = 0.0
-    cool_white: float = 0.0
-    highlight: float = 0.0
-    slim_face: float = 0.0
-    big_eyes: float = 0.0
-    chin_v: float = 0.0
-    slim_nose: float = 0.0
+    smooth: float = 0.25
+    whiten: float = 0.18
+    sharpen: float = 0.12
+    rosy: float = 0.10
+    cool_white: float = 0.12
+    highlight: float = 0.08
+    contrast: float = 0.08
+    slim_face: float = 0.12
+    big_eyes: float = 0.08
+    chin_v: float = 0.05
+    slim_nose: float = 0.08
 
 
 @dataclass
@@ -141,7 +142,7 @@ def load_config(path: Path | None = None) -> AppConfig:
     if not path.exists():
         return AppConfig()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ConfigError(f"无法读取配置文件 {path}: {exc}") from exc
     return _from_dict(AppConfig, data, "")

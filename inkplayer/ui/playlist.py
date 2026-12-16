@@ -1,30 +1,110 @@
-"""播放列表停靠栏。"""
+"""一体化右侧播放列表面板（参考 PotPlayer：无多余边框、列表、底栏增删清与搜索过滤）。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QDockWidget, QListWidget, QListWidgetItem, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QToolButton,
+    QVBoxLayout, QWidget,
+)
+
+from inkplayer.ui.theme import palette_for, svg_icon
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
+SIDEBAR_WIDTH = 260
 
 
-class PlaylistDock(QDockWidget):
+class PlaylistDock(QWidget):
     play_requested = Signal(Path)
+    add_files_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("播放列表", parent)
+        super().__init__(parent)
+        self.setObjectName("playlistPanel")
+        self.setFixedWidth(SIDEBAR_WIDTH)
+
+        header = QWidget()
+        header.setObjectName("playlistHeader")
+        h_lay = QHBoxLayout(header)
+        h_lay.setContentsMargins(10, 6, 10, 6)
+        self._title_lbl = QLabel("播放列表")
+        self._count_lbl = QLabel("0 项")
+        self._count_lbl.setObjectName("hintLabel")
+        h_lay.addWidget(self._title_lbl)
+        h_lay.addStretch(1)
+        h_lay.addWidget(self._count_lbl)
+
         self._list = QListWidget()
         self._list.itemDoubleClicked.connect(lambda item: self.play_requested.emit(item.data(PATH_ROLE)))
-        self.setWidget(self._list)
+
+        footer = QWidget()
+        footer.setObjectName("playlistFooter")
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(6, 4, 6, 4)
+        f_lay.setSpacing(2)
+        self._add_btn = self._footer_btn("添加文件", self.add_files_clicked)
+        self._del_btn = self._footer_btn("移除选中项", self._remove_selected)
+        self._clear_btn = self._footer_btn("清空列表", self._clear_all)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("搜索...")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._apply_filter)
+        f_lay.addWidget(self._add_btn)
+        f_lay.addWidget(self._del_btn)
+        f_lay.addWidget(self._clear_btn)
+        f_lay.addWidget(self._search, 1)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(header)
+        root.addWidget(self._list, 1)
+        root.addWidget(footer)
+
+        self.apply_theme("dark")
+
+    def _footer_btn(self, tip: str, slot) -> QToolButton:
+        btn = QToolButton()
+        btn.setObjectName("flatIconBtn")
+        btn.setToolTip(tip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def apply_theme(self, theme: str) -> None:
+        fg = palette_for(theme)["text"]
+        self._add_btn.setIcon(svg_icon("plus", fg, 15))
+        self._del_btn.setIcon(svg_icon("minus", fg, 15))
+        self._clear_btn.setIcon(svg_icon("trash", fg, 15))
+
+    def _update_count(self) -> None:
+        self._count_lbl.setText(f"{self._list.count()} 项")
+
+    def _remove_selected(self) -> None:
+        for item in self._list.selectedItems():
+            self._list.takeItem(self._list.row(item))
+        self._update_count()
+
+    def _clear_all(self) -> None:
+        self._list.clear()
+        self._update_count()
+
+    def _apply_filter(self, keyword: str) -> None:
+        needle = keyword.strip().lower()
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
 
     def add_paths(self, paths: list[Path]) -> None:
         for path in paths:
-            item = QListWidgetItem(path.name)
+            idx = self._list.count() + 1
+            item = QListWidgetItem(f"{idx}. {path.name}")
             item.setData(PATH_ROLE, path)
             item.setToolTip(str(path))
             self._list.addItem(item)
+        self._apply_filter(self._search.text())
+        self._update_count()
 
     def mark_current(self, path: Path) -> None:
         for row in range(self._list.count()):
