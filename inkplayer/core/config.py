@@ -101,6 +101,8 @@ class AppConfig:
     custom_beauty: BeautyConfig = field(default_factory=BeautyConfig)
     interpolation: InterpolationConfig = field(default_factory=InterpolationConfig)
     demosaic: DemosaicConfig = field(default_factory=DemosaicConfig)
+    playlist: list[str] = field(default_factory=list)
+    last_played: str = ""
 
 
 def _check_type(value: Any, default: Any, where: str) -> None:

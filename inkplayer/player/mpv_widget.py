@@ -85,7 +85,9 @@ class MpvWidget(QWidget):
             input_default_bindings=False,
             input_vo_keyboard=False,
             keep_open="yes",
+            pause=True,
             watch_later_dir=str(watch_later),
+            watch_later_options="start,aid,sid",
             log_handler=self._on_mpv_log,
             loglevel="warn",
             **mpv_options,
@@ -101,7 +103,11 @@ class MpvWidget(QWidget):
         self._mpv.observe_property("duration", forward(self.duration_changed, float))
         self._mpv.observe_property("pause", forward(self.pause_changed, bool))
         self._mpv.observe_property("eof-reached", lambda _n, v: v and self.end_reached.emit())
-        self._mpv.event_callback("file-loaded")(lambda _event: self.file_loaded.emit())
+        self._mpv.event_callback("file-loaded")(self._on_file_loaded)
+
+    def _on_file_loaded(self, _event: Any) -> None:
+        self.pause_changed.emit(bool(self._mpv.pause))
+        self.file_loaded.emit()
 
     @staticmethod
     def _on_mpv_log(level: str, component: str, message: str) -> None:
@@ -114,6 +120,7 @@ class MpvWidget(QWidget):
         self._mpv.loadfile(str(path), **options)
         self._mpv.pause = False
         self.current_path = path
+        self.pause_changed.emit(False)
 
     def save_position(self) -> None:
         """写入 mpv 的 watch-later 记录，下次打开同一文件自动续播。"""
@@ -121,12 +128,16 @@ class MpvWidget(QWidget):
             self._mpv.command("write-watch-later-config")
 
     def toggle_pause(self) -> None:
+        if self.current_path is None:
+            return
         self._mpv.pause = not self._mpv.pause
 
     def stop(self) -> None:
         self.save_position()
         self._mpv.command("stop")
+        self._mpv.pause = True
         self.current_path = None
+        self.pause_changed.emit(True)
 
     def toggle_mute(self) -> bool:
         muted = not bool(self.get_property("mute"))

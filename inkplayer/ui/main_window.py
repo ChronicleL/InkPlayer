@@ -20,12 +20,13 @@ from inkplayer.core.gpu import detect_nvidia_gpu
 from inkplayer.core.tasks import TaskHandle, TaskManager
 from inkplayer.features.beauty.controller import BeautyController, warp_params_path
 from inkplayer.features.beauty.presets import has_face_shaping
-from inkplayer.features.demosaic.lada_runner import run_demosaic
+from inkplayer.features.demosaic.queue import DemosaicJob, DemosaicQueue
 from inkplayer.features.subtitles.service import generate_subtitles
 from inkplayer.features.video_pipeline import VideoPipelineController
 from inkplayer.player.mpv_widget import MpvWidget
 from inkplayer.ui.beauty_panel import BeautyPanel
 from inkplayer.ui.control_bar import ControlBar
+from inkplayer.ui.demosaic_dialog import DemosaicDialog
 from inkplayer.ui.playlist import PlaylistDock
 from inkplayer.ui.settings_dialog import SettingsDialog
 from inkplayer.ui.theme import build_stylesheet, palette_for, svg_icon
@@ -97,7 +98,7 @@ class MainWindow(QMainWindow):
         self._position = 0.0
         self._tasks = TaskManager(self)
         self._current_task: TaskHandle | None = None
-        self._playlist_source_map: dict[Path, Path] = {}
+        self._demosaic_queue = DemosaicQueue(self)
         self._resize_edges: Qt.Edge = Qt.Edge(0)
         self._resize_origin: QPoint | None = None
         self._resize_geom: QRect | None = None
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         self._beauty = BeautyController(self._player)
         self._pipeline = VideoPipelineController(self._player)
         self._beauty_panel: BeautyPanel | None = None
+        self._demosaic_dialog: DemosaicDialog | None = None
         self._stats_timer = QTimer(self, interval=STATS_INTERVAL_MS, timeout=self._update_interp_stats)
 
         self._build_layout()
@@ -119,6 +121,8 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._connect_signals()
         self._controls.set_volume(config.player.volume)
+        self._controls.set_paused(True)
+        self._restore_playlist()
         self._apply_theme(config.theme)
 
     # ---------- 布局与主题 ----------
@@ -130,6 +134,8 @@ class MainWindow(QMainWindow):
         self._watermark.apply_theme(theme)
         if self._beauty_panel is not None:
             self._beauty_panel.setStyleSheet(build_stylesheet(theme))
+        if self._demosaic_dialog is not None:
+            self._demosaic_dialog.setStyleSheet(build_stylesheet(theme))
 
     def _toggle_theme(self) -> None:
         self._config.theme = "light" if self._config.theme == "dark" else "dark"
@@ -230,7 +236,7 @@ class MainWindow(QMainWindow):
         self._beauty_action = self._action(video_menu, "轻美颜", self._toggle_beauty, checkable=True)
         self._action(video_menu, "轻美颜参数与预设...", self._open_beauty_panel)
         self._interp_action = self._action(video_menu, "AI 插帧", self._toggle_interpolation, checkable=True)
-        self._action(video_menu, "去马赛克（后台处理当前视频）", self._start_demosaic)
+        self._action(video_menu, "去马赛克任务队列（独立导出）...", self._open_demosaic_dialog)
         video_menu.addSeparator()
         self._action(video_menu, "切换深色 / 浅色主题", self._toggle_theme)
 
@@ -265,13 +271,19 @@ class MainWindow(QMainWindow):
         self._controls.beauty_toggled.connect(self._toggle_beauty)
         self._controls.beauty_panel_clicked.connect(self._open_beauty_panel)
         self._controls.interp_toggled.connect(self._toggle_interpolation)
-        self._controls.demosaic_clicked.connect(self._start_demosaic)
+        self._controls.demosaic_clicked.connect(self._open_demosaic_dialog)
         self._controls.playlist_toggled.connect(self._toggle_playlist)
         self._controls.settings_clicked.connect(self._open_settings)
         self._controls.fullscreen_clicked.connect(self._toggle_fullscreen)
 
         self._playlist.play_requested.connect(self.play)
         self._playlist.add_files_clicked.connect(self._open_files_dialog)
+        self._playlist.playlist_changed.connect(self._save_playlist_config)
+
+        self._demosaic_queue.jobs_changed.connect(self._sync_demosaic_button)
+        self._demosaic_queue.job_updated.connect(lambda _id: self._sync_demosaic_button())
+        self._demosaic_queue.job_finished.connect(self._on_demosaic_job_finished)
+        self._demosaic_queue.job_failed.connect(self._on_demosaic_job_failed)
 
     # ---------- 窗口控制（置顶 / 最大化 / 边缘缩放） ----------
     def _toggle_always_on_top(self, checked: bool) -> None:
@@ -353,6 +365,24 @@ class MainWindow(QMainWindow):
         super().mouseReleaseEvent(event)
 
     # ---------- 播放 ----------
+    def _restore_playlist(self) -> None:
+        valid = [Path(p) for p in self._config.playlist if Path(p).is_file()]
+        if valid:
+            self._playlist.set_paths(valid)
+            if self._config.last_played:
+                last = Path(self._config.last_played)
+                if last in valid:
+                    self._playlist.mark_current(last)
+        if len(valid) != len(self._config.playlist):
+            self._save_playlist_config()
+
+    def _save_playlist_config(self) -> None:
+        self._config.playlist = [str(p) for p in self._playlist.paths()]
+        try:
+            save_config(self._config)
+        except OSError:
+            logger.exception("保存播放列表失败")
+
     def open_paths(self, paths: list[Path]) -> None:
         files = [p for p in paths if p.is_file()]
         if not files:
@@ -363,9 +393,12 @@ class MainWindow(QMainWindow):
     def play(self, path: Path, start: float | None = None) -> None:
         self._video_stack.setCurrentWidget(self._player)
         self._player.play(path, start)
-        self._playlist.mark_current(self._playlist_source_map.get(path, path))
+        self._playlist.mark_current(path)
+        self._config.last_played = str(path)
         self._title_bar.set_title(path.name)
         self.setWindowTitle(f"{path.name} - InkPlayer")
+        if self._demosaic_dialog is not None:
+            self._demosaic_dialog.refresh_state()
 
     def _stop_playback(self) -> None:
         self._player.stop()
@@ -375,6 +408,8 @@ class MainWindow(QMainWindow):
         self._controls.set_paused(True)
         self._title_bar.set_title("")
         self.setWindowTitle("InkPlayer")
+        if self._demosaic_dialog is not None:
+            self._demosaic_dialog.refresh_state()
 
     def _toggle_mute(self) -> None:
         muted = self._player.toggle_mute()
@@ -389,8 +424,7 @@ class MainWindow(QMainWindow):
         self._controls.set_position(position)
 
     def _current_playlist_anchor(self) -> Path | None:
-        current = self._player.current_path
-        return self._playlist_source_map.get(current, current) if current else None
+        return self._player.current_path
 
     def _play_next(self) -> None:
         anchor = self._current_playlist_anchor()
@@ -580,22 +614,30 @@ class MainWindow(QMainWindow):
             self._attach_subtitle,
         )
 
-    def _start_demosaic(self) -> None:
-        media = self._require_current_file()
-        if media is None:
-            return
-        command = list(self._config.demosaic.command)
-        self._run_task(
-            "去马赛克",
-            lambda ctx: run_demosaic(media, command, ctx),
-            lambda output, src=media: self._on_demosaic_done(src, output),
-        )
+    def _open_demosaic_dialog(self) -> None:
+        if self._demosaic_dialog is None:
+            self._demosaic_dialog = DemosaicDialog(
+                self._demosaic_queue,
+                current_media_getter=lambda: self._player.current_path,
+                command_getter=lambda: list(self._config.demosaic.command),
+                parent=self,
+            )
+            self._demosaic_dialog.setStyleSheet(build_stylesheet(self._config.theme))
+            self._demosaic_dialog.play_file_requested.connect(lambda p: self.open_paths([p]))
+        self._demosaic_dialog.refresh_state()
+        self._demosaic_dialog.show()
+        self._demosaic_dialog.raise_()
+        self._demosaic_dialog.activateWindow()
 
-    def _on_demosaic_done(self, source: Path, output: Path) -> None:
-        anchor = self._playlist_source_map.get(source, source)
-        self._playlist_source_map[output] = anchor
-        self.play(output, start=self._position)
-        self._show_status_message("去马赛克完成，已切换到处理后的视频")
+    def _sync_demosaic_button(self) -> None:
+        active = self._demosaic_queue.active_jobs()
+        self._controls.set_demosaic_status(len(active), self._demosaic_queue.current_progress())
+
+    def _on_demosaic_job_finished(self, job: DemosaicJob) -> None:
+        self._show_status_message(f"去马赛克导出完成：{job.output.name}")
+
+    def _on_demosaic_job_failed(self, job: DemosaicJob) -> None:
+        self._show_status_message(f"去马赛克失败：{job.source.name}")
 
     def _run_task(self, name: str, fn: Callable, on_done: Callable[[Any], None]) -> None:
         if self._current_task is not None:
@@ -659,10 +701,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: Any) -> None:
         self._config.player.volume = self._controls.volume()
+        self._config.playlist = [str(p) for p in self._playlist.paths()]
         try:
             save_config(self._config)
         except OSError:
             logger.exception("保存配置失败")
+        self._demosaic_queue.cancel_all()
         self._tasks.cancel_all()
         self._player.shutdown()
         super().closeEvent(event)

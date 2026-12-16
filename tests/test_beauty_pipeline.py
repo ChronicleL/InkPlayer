@@ -137,11 +137,25 @@ def test_beauty_panel_control_bar_and_playlist_offscreen(monkeypatch):
     bar.set_position(30.0)
     bar.set_paused(False)
     bar.set_muted(True)
+    bar.set_demosaic_status(2, 0.45)
 
     playlist = PlaylistDock()
-    playlist.add_paths([Path("a.mp4"), Path("b.mp4")])
+    changed = []
+    playlist.playlist_changed.connect(lambda: changed.append(playlist.paths()))
+    playlist.add_paths([Path("a.mp4"), Path("b.mp4"), Path("a.mp4")])
+    assert playlist.paths() == [Path("a.mp4"), Path("b.mp4")]
     assert playlist.next_after(Path("a.mp4")) == Path("b.mp4")
     assert playlist.prev_before(Path("b.mp4")) == Path("a.mp4")
+    assert len(changed) == 1
+    assert playlist._list.horizontalScrollBarPolicy() == pytest.importorskip("PySide6.QtCore").Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+    from inkplayer.features.demosaic.queue import DemosaicQueue
+    from inkplayer.ui.demosaic_dialog import DemosaicDialog
+
+    dq = DemosaicQueue()
+    dlg = DemosaicDialog(dq, lambda: None, lambda: ["lada-cli", "{input}", "{output}"])
+    dlg.refresh_state()
+    dlg.close()
 
     title_bar = TitleBar()
     title_bar.set_title("demo.mp4")

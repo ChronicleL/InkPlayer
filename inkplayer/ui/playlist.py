@@ -1,4 +1,4 @@
-"""一体化右侧播放列表面板（参考 PotPlayer：无多余边框、列表、底栏增删清与搜索过滤）。"""
+"""一体化右侧播放列表面板（参考 PotPlayer：无多余边框、列表自动省略、悬停全名、持久化保存）。"""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ SIDEBAR_WIDTH = 260
 class PlaylistDock(QWidget):
     play_requested = Signal(Path)
     add_files_clicked = Signal()
+    playlist_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -37,6 +38,10 @@ class PlaylistDock(QWidget):
         h_lay.addWidget(self._count_lbl)
 
         self._list = QListWidget()
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._list.setWordWrap(False)
+        self._list.setUniformItemSizes(True)
         self._list.itemDoubleClicked.connect(lambda item: self.play_requested.emit(item.data(PATH_ROLE)))
 
         footer = QWidget()
@@ -81,30 +86,67 @@ class PlaylistDock(QWidget):
     def _update_count(self) -> None:
         self._count_lbl.setText(f"{self._list.count()} 项")
 
+    def _renumber(self) -> None:
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            path = item.data(PATH_ROLE)
+            if isinstance(path, Path):
+                item.setText(f"{row + 1}. {path.name}")
+
     def _remove_selected(self) -> None:
-        for item in self._list.selectedItems():
+        selected = self._list.selectedItems()
+        if not selected:
+            return
+        for item in selected:
             self._list.takeItem(self._list.row(item))
+        self._renumber()
         self._update_count()
+        self.playlist_changed.emit()
 
     def _clear_all(self) -> None:
+        if self._list.count() == 0:
+            return
         self._list.clear()
         self._update_count()
+        self.playlist_changed.emit()
 
     def _apply_filter(self, keyword: str) -> None:
         needle = keyword.strip().lower()
         for row in range(self._list.count()):
             item = self._list.item(row)
-            item.setHidden(bool(needle) and needle not in item.text().lower())
+            path = item.data(PATH_ROLE)
+            haystack = (path.name if isinstance(path, Path) else item.text()).lower()
+            item.setHidden(bool(needle) and needle not in haystack)
 
-    def add_paths(self, paths: list[Path]) -> None:
+    def paths(self) -> list[Path]:
+        result: list[Path] = []
+        for row in range(self._list.count()):
+            path = self._list.item(row).data(PATH_ROLE)
+            if isinstance(path, Path):
+                result.append(path)
+        return result
+
+    def set_paths(self, paths: list[Path]) -> None:
+        self._list.clear()
+        self.add_paths(paths, notify=False)
+
+    def add_paths(self, paths: list[Path], notify: bool = True) -> None:
+        existing = set(self.paths())
+        added = False
         for path in paths:
+            if path in existing:
+                continue
+            existing.add(path)
             idx = self._list.count() + 1
             item = QListWidgetItem(f"{idx}. {path.name}")
             item.setData(PATH_ROLE, path)
-            item.setToolTip(str(path))
+            item.setToolTip(f"{path.name}\n{path}")
             self._list.addItem(item)
+            added = True
         self._apply_filter(self._search.text())
         self._update_count()
+        if added and notify:
+            self.playlist_changed.emit()
 
     def mark_current(self, path: Path) -> None:
         for row in range(self._list.count()):

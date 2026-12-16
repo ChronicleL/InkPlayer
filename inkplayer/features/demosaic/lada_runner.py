@@ -1,4 +1,4 @@
-"""去马赛克：以子进程调用 lada（AGPL-3.0，独立安装），离线处理后输出缓存文件。
+"""去马赛克：以子进程调用 lada（AGPL-3.0，独立安装），离线处理并导出到原视频同目录。
 
 命令行由配置 demosaic.command 决定，其中 {input} / {output} 为占位符；
 已核实 lada-cli v0.11.0 进度输出含百分比，可被 _PROGRESS_RE 正常解析，解析不到时显示为"进度未知"。
@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -14,17 +13,17 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from collections import deque
 from pathlib import Path
 
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
-from inkplayer.core.config import cache_dir
 
 logger = logging.getLogger(__name__)
 
 INPUT_PLACEHOLDER = "{input}"
 OUTPUT_PLACEHOLDER = "{output}"
-CACHE_KEY_CHARS = 10
+DEFAULT_EXPORT_SUFFIX = "_demosaic"
 OUTPUT_TAIL_LINES = 20
 ERROR_PREVIEW_CHARS = 800
 CANCEL_POLL_S = 0.5
@@ -93,12 +92,23 @@ def parse_progress(line: str) -> float | None:
     return value / 100 if 0 <= value <= 100 else None
 
 
-def output_path_for(media_path: Path) -> Path:
-    """缓存文件名包含源文件路径 + 修改时间的哈希，源文件变化后不会误用旧结果。"""
-    resolved = media_path.resolve()
-    key = f"{resolved}|{resolved.stat().st_mtime_ns}"
-    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:CACHE_KEY_CHARS]
-    return cache_dir() / "demosaic" / f"{media_path.stem}.{digest}.mp4"
+def output_path_for(
+    media_path: Path,
+    suffix: str = DEFAULT_EXPORT_SUFFIX,
+    reserved: set[Path] | None = None,
+) -> Path:
+    """在原视频所在文件夹生成带后缀的导出路径，避免覆盖已存在或排队中的目标文件。"""
+    ext = media_path.suffix or ".mp4"
+    taken = reserved or set()
+    candidate = media_path.with_name(f"{media_path.stem}{suffix}{ext}")
+    if not candidate.exists() and candidate not in taken:
+        return candidate
+    index = 2
+    while True:
+        alt = media_path.with_name(f"{media_path.stem}{suffix}_{index}{ext}")
+        if not alt.exists() and alt not in taken:
+            return alt
+        index += 1
 
 
 def _terminate_on_cancel(proc: subprocess.Popen, cancel_event: threading.Event) -> None:
@@ -112,13 +122,16 @@ def _terminate_on_cancel(proc: subprocess.Popen, cancel_event: threading.Event) 
             return
 
 
-def run_demosaic(media_path: Path, command_template: list[str], ctx: TaskContext) -> Path:
-    output = output_path_for(media_path)
-    if output.exists():
-        logger.info("复用去马赛克缓存 path=%s", output)
-        return output
+def run_demosaic(
+    media_path: Path,
+    command_template: list[str],
+    ctx: TaskContext,
+    output_path: Path | None = None,
+) -> Path:
+    output = output_path or output_path_for(media_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    partial = output.with_name(output.stem + ".partial.mp4")
+    ext = output.suffix or ".mp4"
+    partial = output.with_name(f".{output.stem}.{uuid.uuid4().hex[:6]}.partial{ext}")
     command = build_command(command_template, media_path, partial)
 
     ctx.report(None, "启动去马赛克")
@@ -134,11 +147,12 @@ def run_demosaic(media_path: Path, command_template: list[str], ctx: TaskContext
     watcher = threading.Thread(target=_terminate_on_cancel, args=(proc, ctx.cancel_event), daemon=True)
     watcher.start()
     tail: deque[str] = deque(maxlen=OUTPUT_TAIL_LINES)
-    for line in proc.stdout:  # 文本模式会把 \r 进度刷新也当作换行
-        tail.append(line)
-        progress = parse_progress(line)
-        if progress is not None:
-            ctx.report(progress, f"去马赛克 {progress:.0%}")
+    if proc.stdout is not None:
+        for line in proc.stdout:  # 文本模式会把 \r 进度刷新也当作换行
+            tail.append(line)
+            progress = parse_progress(line)
+            if progress is not None:
+                ctx.report(progress, f"处理中 {progress:.0%}")
     return_code = proc.wait()
 
     if ctx.cancel_event.is_set():

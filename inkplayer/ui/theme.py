@@ -377,4 +377,47 @@ def build_stylesheet(theme: str) -> str:
     QProgressBar::chunk {{
         background-color: {p['accent']};
     }}
+    QToolTip {{
+        background-color: {p['menu_bg']};
+        color: {p['text_bright']};
+        border: 1px solid {p['border']};
+        padding: 4px 8px;
+        font-size: 11px;
+    }}
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 7px;
+        margin: 2px 1px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {p['track']};
+        border-radius: 3px;
+        min-height: 24px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: {p['muted']};
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: transparent;
+        height: 0px;
+    }}
+    QTableWidget {{
+        background-color: {p['sidebar']};
+        color: {p['text']};
+        border: 1px solid {p['border']};
+        border-radius: 4px;
+        gridline-color: {p['border']};
+        selection-background-color: {p['surface_alt']};
+        selection-color: {p['text_bright']};
+    }}
+    QHeaderView::section {{
+        background-color: {p['bar']};
+        color: {p['muted']};
+        border: none;
+        border-bottom: 1px solid {p['border']};
+        padding: 5px 8px;
+        font-weight: 600;
+        font-size: 11px;
+    }}
     """

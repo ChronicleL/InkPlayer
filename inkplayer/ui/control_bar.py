@@ -126,7 +126,7 @@ class ControlBar(QWidget):
         self._interp_btn = self._compact_btn("插帧", "开关 AI 插帧", checkable=True)
         self._interp_btn.toggled.connect(self.interp_toggled)
 
-        self._demosaic_btn = self._compact_btn("去码", "后台运行 lada 去马赛克", checkable=False)
+        self._demosaic_btn = self._compact_btn("去码", "打开去马赛克后台任务窗口（独立导出到原视频目录）", checkable=False)
         self._demosaic_btn.clicked.connect(self.demosaic_clicked)
 
         self._playlist_btn = self._flat_btn("显示 / 隐藏播放列表", checkable=True)
@@ -206,7 +206,8 @@ class ControlBar(QWidget):
         self._beauty_btn.setIcon(svg_icon("beauty", accent if self._beauty_btn.isChecked() else fg, 15))
         self._beauty_panel_btn.setIcon(svg_icon("sliders", fg, 15))
         self._interp_btn.setIcon(svg_icon("interp", accent if self._interp_btn.isChecked() else fg, 15))
-        self._demosaic_btn.setIcon(svg_icon("demosaic", fg, 15))
+        demosaic_color = accent if self._demosaic_btn.property("active") else fg
+        self._demosaic_btn.setIcon(svg_icon("demosaic", demosaic_color, 15))
         self._playlist_btn.setIcon(svg_icon("playlist", fg, 16))
         self._settings_btn.setIcon(svg_icon("settings", fg, 16))
         self._full_btn.setIcon(svg_icon("fullscreen", fg, 16))
@@ -267,3 +268,16 @@ class ControlBar(QWidget):
         self._playlist_btn.blockSignals(True)
         self._playlist_btn.setChecked(checked)
         self._playlist_btn.blockSignals(False)
+
+    def set_demosaic_status(self, active_count: int, progress: float | None = None) -> None:
+        active = active_count > 0
+        self._demosaic_btn.setProperty("active", active)
+        if not active:
+            self._demosaic_btn.setText("去码")
+        elif progress is not None:
+            pct = round(progress * 100)
+            self._demosaic_btn.setText(f"去码 {pct}%" if active_count == 1 else f"去码({active_count}) {pct}%")
+        else:
+            self._demosaic_btn.setText(f"去码({active_count})")
+        p = palette_for(self._theme)
+        self._demosaic_btn.setIcon(svg_icon("demosaic", p["accent"] if active else p["text"], 15))

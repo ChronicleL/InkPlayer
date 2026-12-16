@@ -46,5 +46,7 @@ def test_save_then_load_round_trip(tmp_path):
     cfg.translate.backend = "online"
     cfg.demosaic.command = ["lada-cli", "{input}", "{output}", "--fp16"]
     cfg.custom_beauty = BeautyConfig(smooth=0.66, contrast=0.25)
+    cfg.playlist = ["D:/videos/a.mp4", "D:/videos/b.mp4"]
+    cfg.last_played = "D:/videos/a.mp4"
     save_config(cfg, path)
     assert load_config(path) == cfg
