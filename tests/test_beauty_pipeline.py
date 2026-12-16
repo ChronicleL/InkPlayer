@@ -10,8 +10,9 @@ import pytest
 
 from inkplayer.core.config import BeautyConfig, InterpolationConfig
 from inkplayer.features import video_pipeline
-from inkplayer.features.beauty.face_warp import warp_frame_with_landmarks
-from inkplayer.features.beauty.presets import PRESETS
+from inkplayer.features.beauty.controller import shader_opts
+from inkplayer.features.beauty.face_warp import apply_person_beauty_and_makeup, warp_frame_with_landmarks
+from inkplayer.features.beauty.presets import PRESETS, needs_face_pipeline
 from inkplayer.features.video_pipeline import VideoPipelineController, build_pipeline_script
 
 
@@ -95,6 +96,40 @@ def test_warp_frame_with_landmarks_modifies_face_pixels_gently():
     # 轻微形变下，整图平均像素差异应保持极克制（避免大面积夸张拉扯）
     mean_diff = float(np.abs(out.astype(np.int16) - img.astype(np.int16)).mean())
     assert mean_diff < 8.0
+
+
+def test_person_beauty_preserves_background_and_offloads_gpu_shader():
+    pure = next(p for p in PRESETS if p.key == "pure_desire")
+    reset_p = next(p for p in PRESETS if p.key == "reset")
+    assert needs_face_pipeline(pure.config) is True
+    assert needs_face_pipeline(reset_p.config) is False
+
+    # 当人物管线激活时，GPU 着色器停用整屏美白以保护墙面/背景
+    assert "beauty_whiten=0.000" in shader_opts(pure.config, person_pipeline_active=True)
+    assert "beauty_whiten=0.280" in shader_opts(pure.config, person_pipeline_active=False)
+
+    # 造一张右半为米黄墙背景(person_mask=0)、左半为肤色人物(person_mask=1)的测试图
+    img = np.zeros((120, 160, 3), dtype=np.uint8)
+    img[:, :80] = [200, 160, 140]  # 人物肤色
+    img[:, 80:] = [145, 130, 112]  # 米黄墙面背景
+    pmask = np.zeros((60, 80), dtype=np.float32)
+    pmask[:, :36] = 1.0
+    pts = np.zeros((478, 2), dtype=np.float32)
+    pts[:] = [40.0, 60.0]
+    pts[33], pts[263] = [28.0, 48.0], [52.0, 48.0]
+    pts[50], pts[280] = [28.0, 66.0], [52.0, 66.0]
+    pts[111], pts[340] = [28.0, 56.0], [52.0, 56.0]
+
+    out = apply_person_beauty_and_makeup(
+        img, [pts], pmask,
+        {"person_only": True, "whiten": 0.30, "cool_white": 0.35, "highlight": 0.2,
+         "rosy": 0.1, "contrast": 0.15, "blush": 0.30, "lip_tint": 0.0},
+    )
+    # 墙面右侧远离边界像素必须严格保持原样
+    assert np.array_equal(out[:, 110:], img[:, 110:])
+    # 人物冷白肤色显著提亮，蓝通道涨幅大于红通道
+    diff_face = out[:, :40].mean(axis=(0, 1)) - img[:, :40].mean(axis=(0, 1))
+    assert diff_face[2] > diff_face[0] > 5.0
 
 
 def test_beauty_panel_control_bar_and_playlist_offscreen(monkeypatch):

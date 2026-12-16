@@ -20,6 +20,10 @@ FACE_LANDMARKER_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 )
 FACE_LANDMARKER_FILENAME = "face_landmarker.task"
+SELFIE_SEGMENTER_URL = (
+    "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+)
+SELFIE_SEGMENTER_FILENAME = "selfie_segmenter.tflite"
 FACE_DOWNLOAD_TIMEOUT_S = 60
 
 
@@ -92,19 +96,32 @@ def ensure_model(key: str, endpoint: str = "") -> Path:
     return target
 
 
-def ensure_face_landmarker() -> Path:
-    """确保 MediaPipe 人脸关键点模型已就绪，返回 `.task` 文件路径。"""
-    target = models_dir() / "face-landmarker" / FACE_LANDMARKER_FILENAME
+def _ensure_binary_asset(url: str, subdir: str, filename: str, label: str) -> Path:
+    target = models_dir() / subdir / filename
     if target.is_file() and target.stat().st_size > 0:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(".task.part")
-    logger.info("下载人脸关键点模型 url=%s", FACE_LANDMARKER_URL)
+    partial = target.with_suffix(target.suffix + ".part")
+    logger.info("下载%s url=%s", label, url)
     try:
-        with urllib.request.urlopen(FACE_LANDMARKER_URL, timeout=FACE_DOWNLOAD_TIMEOUT_S) as resp:
+        with urllib.request.urlopen(url, timeout=FACE_DOWNLOAD_TIMEOUT_S) as resp:
             partial.write_bytes(resp.read())
         partial.replace(target)
     except Exception:
         partial.unlink(missing_ok=True)
         raise
     return target
+
+
+def ensure_face_landmarker() -> Path:
+    """确保 MediaPipe 人脸关键点模型已就绪，返回 `.task` 文件路径。"""
+    return _ensure_binary_asset(
+        FACE_LANDMARKER_URL, "face-landmarker", FACE_LANDMARKER_FILENAME, "人脸关键点模型"
+    )
+
+
+def ensure_selfie_segmenter() -> Path:
+    """确保 MediaPipe 人物前景分割模型已就绪，返回 `.tflite` 文件路径。"""
+    return _ensure_binary_asset(
+        SELFIE_SEGMENTER_URL, "face-landmarker", SELFIE_SEGMENTER_FILENAME, "人物前景分割模型"
+    )

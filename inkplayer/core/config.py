@@ -69,10 +69,13 @@ class BeautyConfig:
     cool_white: float = 0.22
     highlight: float = 0.18
     contrast: float = 0.16
+    blush: float = 0.20
+    lip_tint: float = 0.18
     slim_face: float = 0.26
     big_eyes: float = 0.22
     chin_v: float = 0.12
     slim_nose: float = 0.18
+    person_only: bool = True
 
 
 @dataclass

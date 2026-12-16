@@ -1,4 +1,4 @@
-"""基于 MediaPipe 人脸关键点与无叠加局部液化的克制五官微调（瘦脸、大眼、下巴、瘦鼻）。"""
+"""基于 MediaPipe 人脸关键点与人物前景分割的护背景美颜、分区轻妆容与克制五官微调。"""
 
 from __future__ import annotations
 
@@ -25,11 +25,42 @@ LEFT_NOSE_PT = 129
 RIGHT_NOSE_PT = 358
 NOSE_CENTER_PT = 4
 
+FACE_OVAL_INDICES = (
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+    397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+    172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+)
+OUTER_LIP_INDICES = (
+    61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291,
+    375, 321, 405, 314, 17, 84, 181, 91, 146,
+)
+INNER_LIP_INDICES = (
+    78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308,
+    324, 318, 402, 317, 14, 87, 178, 88, 95,
+)
+# 苹果肌与眼下晕染关键点：(landmark_idx, 相对眼距半径系数, 权重)
+BLUSH_ANCHORS = ((50, 0.30, 0.90), (280, 0.30, 0.90), (111, 0.22, 0.72), (340, 0.22, 0.72))
+
 DETECT_MAX_SIDE = 320
 DETECT_INTERVAL = 2
+MAKEUP_WORK_SIDE = 360
 GRID_SCALE = 4
 EMA_ALPHA = 0.65
 MAX_FACES = 2
+
+_BASE_GRID_CACHE: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _get_base_grid(w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
+    key = (w, h)
+    cached = _BASE_GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    grid = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    if len(_BASE_GRID_CACHE) >= 4:
+        _BASE_GRID_CACHE.clear()
+    _BASE_GRID_CACHE[key] = grid
+    return grid
 
 
 def _add_magnify(
@@ -41,7 +72,7 @@ def _add_magnify(
     radius: float,
     strength: float,
 ) -> None:
-    """局部径向放大（用于大眼），大眼左右眼互不重叠。"""
+    """局部径向放大（用于大眼），左右眼互不重叠。"""
     if radius <= 1.0 or strength <= 0.0:
         return
     vx = grid_x - center[0]
@@ -80,21 +111,24 @@ def _merge_push(
     weight = falloff * falloff
     cand_dx = -offset[0] * weight
     cand_dy = -offset[1] * weight
-    # 同方向取绝对值最大者，异方向叠加，杜绝多控制点重叠加倍畸变
     cur_dx = dx[mask]
     cur_dy = dy[mask]
-    dx[mask] = np.where(np.sign(cur_dx) == np.sign(cand_dx),
-                        np.where(np.abs(cand_dx) > np.abs(cur_dx), cand_dx, cur_dx),
-                        cur_dx + cand_dx)
-    dy[mask] = np.where(np.sign(cur_dy) == np.sign(cand_dy),
-                        np.where(np.abs(cand_dy) > np.abs(cur_dy), cand_dy, cur_dy),
-                        cur_dy + cand_dy)
+    dx[mask] = np.where(
+        np.sign(cur_dx) == np.sign(cand_dx),
+        np.where(np.abs(cand_dx) > np.abs(cur_dx), cand_dx, cur_dx),
+        cur_dx + cand_dx,
+    )
+    dy[mask] = np.where(
+        np.sign(cur_dy) == np.sign(cand_dy),
+        np.where(np.abs(cand_dy) > np.abs(cur_dy), cand_dy, cur_dy),
+        cur_dy + cand_dy,
+    )
 
 
 def warp_frame_with_landmarks(
     frame_rgb: np.ndarray,
     faces_pts: list[np.ndarray],
-    params: dict[str, float],
+    params: dict[str, Any],
 ) -> np.ndarray:
     """根据人脸关键点像素坐标列表做自然克制的局部液化微调。"""
     slim_face = max(0.0, min(1.0, float(params.get("slim_face", 0.0))))
@@ -123,18 +157,15 @@ def warp_frame_with_landmarks(
         if eye_span < 8.0:
             continue
 
-        # 人脸局部正交坐标系：axis_x 指向图像右（左颊->右颊），axis_y 指向图像下（额头->下巴）
         axis_x = eye_vec / eye_span
         axis_y = np.array([-axis_x[1], axis_x[0]], dtype=np.float32)
 
-        # 1. 大眼：100% 满拉最大 28%，日常 20%-32% 时放大约 6%-9%（眼神明显亮大而不夸张）
         if big_eyes > 0.0:
             eye_r = eye_span * 0.36
             eye_k = big_eyes * 0.28
             _add_magnify(dx, dy, grid_x, grid_y, left_eye_c, eye_r, eye_k)
             _add_magnify(dx, dy, grid_x, grid_y, right_eye_c, eye_r, eye_k)
 
-        # 2. 瘦脸：沿面部横轴水平内收，100% 满拉最大内收 16% 眼距，日常 24%-36% 时清晰柔和而不扯成三角脸
         if slim_face > 0.0:
             cheek_r = eye_span * 0.85
             shift = eye_span * 0.16 * slim_face
@@ -143,13 +174,11 @@ def warp_frame_with_landmarks(
             _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_CHEEK_UPPER], -axis_x * shift, cheek_r)
             _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_JAW_LOWER], -axis_x * (shift * 0.88), cheek_r * 0.92)
 
-        # 3. 下巴微调：轻微沿纵轴微提下巴尖，不挤压两侧成三角
         if chin_v > 0.0:
             chin_r = eye_span * 0.60
             chin_shift = -axis_y * (eye_span * 0.10 * chin_v)
             _merge_push(dx, dy, grid_x, grid_y, pts[CHIN_TIP_PT], chin_shift, chin_r)
 
-        # 4. 瘦鼻：鼻翼沿横轴向鼻尖微收，100% 满拉最多收 11% 眼距
         if slim_nose > 0.0:
             nose_r = eye_span * 0.34
             nose_shift = eye_span * 0.11 * slim_nose
@@ -158,26 +187,160 @@ def warp_frame_with_landmarks(
 
     full_dx = cv2.resize(dx, (w, h), interpolation=cv2.INTER_LINEAR)
     full_dy = cv2.resize(dy, (w, h), interpolation=cv2.INTER_LINEAR)
-    base_x, base_y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    map_x = np.clip(base_x + full_dx, 0.0, w - 1.0)
-    map_y = np.clip(base_y + full_dy, 0.0, h - 1.0)
+    base_x, base_y = _get_base_grid(w, h)
+    map_x = cv2.add(base_x, full_dx)
+    map_y = cv2.add(base_y, full_dy)
     return cv2.remap(frame_rgb, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
-class FaceBeautyProcessor:
-    """供 VapourSynth 滤镜调用的热更新处理器（读取参数 JSON，检测并做人脸微调）。"""
+def apply_person_beauty_and_makeup(
+    frame_rgb: np.ndarray,
+    faces_pts: list[np.ndarray],
+    person_mask_small: np.ndarray | None,
+    params: dict[str, Any],
+) -> np.ndarray:
+    """只对人物皮肤与面部区域施加冷白提亮、光影对比与眼下腮红/唇色，低分辨率算增量再高清合成。"""
+    whiten = max(0.0, min(1.0, float(params.get("whiten", 0.0))))
+    cool_white = max(0.0, min(1.0, float(params.get("cool_white", 0.0))))
+    rosy = max(0.0, min(1.0, float(params.get("rosy", 0.0))))
+    highlight = max(0.0, min(1.0, float(params.get("highlight", 0.0))))
+    contrast = max(0.0, min(1.0, float(params.get("contrast", 0.0))))
+    blush = max(0.0, min(1.0, float(params.get("blush", 0.0))))
+    lip_tint = max(0.0, min(1.0, float(params.get("lip_tint", 0.0))))
 
-    def __init__(self, model_path: Path, params_path: Path) -> None:
+    if not params.get("person_only", False) and blush <= 0.0 and lip_tint <= 0.0:
+        return frame_rgb
+    if max(whiten, cool_white, rosy, highlight, contrast, blush, lip_tint) <= 0.0:
+        return frame_rgb
+
+    import cv2
+
+    h, w = frame_rgb.shape[:2]
+    scale = min(1.0, MAKEUP_WORK_SIDE / max(h, w))
+    mw, mh = max(16, round(w * scale)), max(16, round(h * scale))
+    sx, sy = mw / max(1, w), mh / max(1, h)
+
+    # 1. 构建低分辨率前景软掩码（仅人物区域 > 0，背景彻底为 0）
+    if person_mask_small is not None:
+        fg_s = cv2.resize(person_mask_small, (mw, mh), interpolation=cv2.INTER_LINEAR)
+    elif faces_pts:
+        fg_s = np.zeros((mh, mw), dtype=np.float32)
+        for pts in faces_pts:
+            poly = np.round(pts[list(FACE_OVAL_INDICES)] * [sx, sy]).astype(np.int32)
+            cv2.fillPoly(fg_s, [poly], 1.0)
+        fg_s = cv2.GaussianBlur(fg_s, (0, 0), max(3.0, mw * 0.02))
+    else:
+        return frame_rgb
+
+    # 2. 在工作分辨率上算收紧后的肤色掩码 ∩ 人物前景，并算平滑色调增量图
+    small_rgb = cv2.resize(frame_rgb, (mw, mh), interpolation=cv2.INTER_LINEAR)
+    ycrcb = cv2.cvtColor(small_rgb, cv2.COLOR_RGB2YCrCb).astype(np.float32) * (1.0 / 255.0)
+    Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
+    skin_s = (
+        np.clip((Cr - 0.505) / 0.045, 0.0, 1.0)
+        * np.clip((0.72 - Cr) / 0.07, 0.0, 1.0)
+        * np.clip((Cb - 0.28) / 0.06, 0.0, 1.0)
+        * np.clip((0.505 - Cb) / 0.045, 0.0, 1.0)
+        * np.clip((Y - 0.18) / 0.16, 0.0, 1.0)
+        * np.clip(fg_s, 0.0, 1.0)
+    )
+    skin_s = cv2.GaussianBlur(skin_s, (7, 7), 2.0)
+    skin = skin_s[..., None]
+
+    base_s = small_rgb.astype(np.float32) * (1.0 / 255.0)
+    res_s = base_s.copy()
+
+    # 3. 人物冷白瓷肌提亮 + 暗沉淡化 + 对比度
+    if params.get("person_only", False) and max(whiten, cool_white, highlight, rosy, contrast) > 0.0:
+        lum = res_s[:, :, 0:1] * 0.299 + res_s[:, :, 1:2] * 0.587 + res_s[:, :, 2:3] * 0.114
+        anti_blow = 1.0 - np.clip((lum - 0.66) / 0.28, 0.0, 1.0) * 0.70
+
+        if whiten > 0.0 or cool_white > 0.0:
+            lift_vec = np.array(
+                [0.16 * whiten + 0.04 * cool_white, 0.17 * whiten + 0.08 * cool_white, 0.19 * whiten + 0.15 * cool_white],
+                dtype=np.float32,
+            )
+            res_s = res_s + lift_vec * (anti_blow * skin)
+
+        if highlight > 0.0:
+            res_s = res_s + np.clip((0.68 - lum) / 0.50, 0.0, 1.0) * (0.11 * highlight) * skin
+
+        if rosy > 0.0:
+            res_s = res_s + np.array([0.032, -0.008, 0.004], dtype=np.float32) * (rosy * skin)
+
+        if contrast > 0.0:
+            c = 1.0 + contrast * 0.45
+            contrasted = (res_s - 0.47) * c + 0.47
+            res_s = res_s * (1.0 - skin * 0.80) + contrasted * (skin * 0.80)
+
+    # 4. 苹果肌 & 眼下纯欲粉腮红
+    if blush > 0.0 and faces_pts:
+        blush_s = np.zeros((mh, mw), dtype=np.float32)
+        max_eye_span = 0.0
+        for pts in faces_pts:
+            eye_span = float(np.linalg.norm(pts[33] - pts[263])) * sx
+            if eye_span < 4.0:
+                continue
+            max_eye_span = max(max_eye_span, eye_span)
+            for idx, rad_k, weight in BLUSH_ANCHORS:
+                cx_b = int(round(pts[idx, 0] * sx))
+                cy_b = int(round(pts[idx, 1] * sy))
+                rad = max(3, int(round(eye_span * rad_k)))
+                cv2.circle(blush_s, (cx_b, cy_b), rad, weight, -1)
+        if max_eye_span >= 4.0:
+            sigma = max(2.0, max_eye_span * 0.24)
+            blush_s = cv2.GaussianBlur(blush_s, (0, 0), sigma)
+            blush_alpha = (np.clip(blush_s, 0.0, 1.0) * np.clip(skin_s * 1.4, 0.0, 1.0))[..., None] * (0.65 * blush)
+            blush_color = np.array([0.89, 0.42, 0.49], dtype=np.float32)
+            res_s = res_s * (1.0 - blush_alpha) + blush_color * blush_alpha
+
+    # 5. 水润粉珊瑚唇釉（自动排除内口腔/牙齿）
+    if lip_tint > 0.0 and faces_pts:
+        lip_s = np.zeros((mh, mw), dtype=np.float32)
+        for pts in faces_pts:
+            outer = np.round(pts[list(OUTER_LIP_INDICES)] * [sx, sy]).astype(np.int32)
+            inner = np.round(pts[list(INNER_LIP_INDICES)] * [sx, sy]).astype(np.int32)
+            cv2.fillPoly(lip_s, [outer], 1.0)
+            cv2.fillPoly(lip_s, [inner], 0.0)
+        lip_s = cv2.GaussianBlur(lip_s, (5, 5), 1.2)
+        lip_alpha = lip_s[..., None] * (0.68 * lip_tint)
+        lip_color = np.array([0.76, 0.25, 0.30], dtype=np.float32)
+        res_s = res_s * (1.0 - lip_alpha) + lip_color * lip_alpha
+
+    # 6. 仅对实际发生变化的人物/面部包围盒高精度叠加色调增量，背景零拷贝零修改
+    delta_s = np.round((res_s - base_s) * 255.0).astype(np.int16)
+    nz_y, nz_x = np.where(np.any(delta_s != 0, axis=2))
+    if nz_y.size == 0:
+        return frame_rgb
+    sy0, sy1 = int(nz_y.min()), int(nz_y.max()) + 1
+    sx0, sx1 = int(nz_x.min()), int(nz_x.max()) + 1
+    y0 = max(0, int(sy0 / sy))
+    y1 = min(h, int(np.ceil(sy1 / sy)))
+    x0 = max(0, int(sx0 / sx))
+    x1 = min(w, int(np.ceil(sx1 / sx)))
+    delta_roi = cv2.resize(delta_s[sy0:sy1, sx0:sx1], (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
+    out = frame_rgb.copy()
+    out[y0:y1, x0:x1] = cv2.add(out[y0:y1, x0:x1], delta_roi, dtype=cv2.CV_8U)
+    return out
+
+
+class FaceBeautyProcessor:
+    """供 VapourSynth 滤镜调用的热更新处理器（人物前景分割 + 轻妆容 + 人脸关键点微调）。"""
+
+    def __init__(self, model_path: Path, params_path: Path, segmenter_path: Path | None = None) -> None:
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions
-        from mediapipe.tasks.python.vision import FaceLandmarker, FaceLandmarkerOptions, RunningMode
+        from mediapipe.tasks.python.vision import (
+            FaceLandmarker, FaceLandmarkerOptions, ImageSegmenter, ImageSegmenterOptions, RunningMode,
+        )
 
         self._mp = mp
         self._params_path = params_path
-        self._params: dict[str, float] = {}
+        self._params: dict[str, Any] = {}
         self._last_param_read = 0.0
         self._frame_idx = 0
         self._smoothed_faces: list[np.ndarray] = []
+        self._smoothed_person_mask: np.ndarray | None = None
 
         opts = FaceLandmarkerOptions(
             base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
@@ -186,7 +349,17 @@ class FaceBeautyProcessor:
         )
         self._landmarker = FaceLandmarker.create_from_options(opts)
 
-    def _read_params(self) -> dict[str, float]:
+        seg_file = segmenter_path or (model_path.parent / "selfie_segmenter.tflite")
+        self._segmenter = None
+        if seg_file.is_file() and seg_file.stat().st_size > 0:
+            seg_opts = ImageSegmenterOptions(
+                base_options=BaseOptions(model_asset_buffer=seg_file.read_bytes()),
+                running_mode=RunningMode.IMAGE,
+                output_confidence_masks=True,
+            )
+            self._segmenter = ImageSegmenter.create_from_options(seg_opts)
+
+    def _read_params(self) -> dict[str, Any]:
         now = time.monotonic()
         if now - self._last_param_read < 0.08:
             return self._params
@@ -197,7 +370,7 @@ class FaceBeautyProcessor:
             pass
         return self._params
 
-    def _detect(self, frame_rgb: np.ndarray) -> list[np.ndarray]:
+    def _detect(self, frame_rgb: np.ndarray, need_segmenter: bool) -> tuple[list[np.ndarray], np.ndarray | None]:
         import cv2
 
         h, w = frame_rgb.shape[:2]
@@ -212,20 +385,54 @@ class FaceBeautyProcessor:
         for lm_list in result.face_landmarks:
             pts = np.array([[lm.x * w, lm.y * h] for lm in lm_list], dtype=np.float32)
             faces.append(pts)
-        return faces
+
+        person_mask: np.ndarray | None = None
+        if need_segmenter and self._segmenter is not None:
+            seg_res = self._segmenter.segment(mp_img)
+            if seg_res.confidence_masks:
+                cm0 = np.squeeze(seg_res.confidence_masks[0].numpy_view()).astype(np.float32)
+                if len(seg_res.confidence_masks) > 1:
+                    cm1 = np.squeeze(seg_res.confidence_masks[1].numpy_view()).astype(np.float32)
+                    person_mask = cm1 if self._pick_person_channel(cm1, faces, h, w) >= self._pick_person_channel(cm0, faces, h, w) else cm0
+                elif faces:
+                    person_mask = cm0 if self._pick_person_channel(cm0, faces, h, w) >= 0.45 else (1.0 - cm0)
+                else:
+                    person_mask = cm0
+        return faces, person_mask
+
+    @staticmethod
+    def _pick_person_channel(mask: np.ndarray, faces: list[np.ndarray], h: int, w: int) -> float:
+        if not faces:
+            return float(mask.mean())
+        mh, mw = mask.shape[:2]
+        cx = max(0, min(mw - 1, int(faces[0][NOSE_CENTER_PT, 0] / max(1, w) * mw)))
+        cy = max(0, min(mh - 1, int(faces[0][NOSE_CENTER_PT, 1] / max(1, h) * mh)))
+        return float(mask[cy, cx])
 
     def process(self, frame_rgb: np.ndarray) -> np.ndarray:
         params = self._read_params()
-        if max(
+        has_warp = max(
             float(params.get("slim_face", 0.0)),
             float(params.get("big_eyes", 0.0)),
             float(params.get("chin_v", 0.0)),
             float(params.get("slim_nose", 0.0)),
-        ) <= 0.0:
+        ) > 0.0
+        has_person_fx = bool(params.get("person_only", False)) and max(
+            float(params.get("whiten", 0.0)),
+            float(params.get("cool_white", 0.0)),
+            float(params.get("rosy", 0.0)),
+            float(params.get("highlight", 0.0)),
+            float(params.get("contrast", 0.0)),
+            float(params.get("blush", 0.0)),
+            float(params.get("lip_tint", 0.0)),
+        ) > 0.0
+        has_makeup = max(float(params.get("blush", 0.0)), float(params.get("lip_tint", 0.0))) > 0.0
+        if not (has_warp or has_person_fx or has_makeup):
             return frame_rgb
 
-        if self._frame_idx % DETECT_INTERVAL == 0 or not self._smoothed_faces:
-            detected = self._detect(frame_rgb)
+        need_segmenter = bool(params.get("person_only", False))
+        if self._frame_idx % DETECT_INTERVAL == 0 or (not self._smoothed_faces and self._smoothed_person_mask is None):
+            detected, pmask = self._detect(frame_rgb, need_segmenter=need_segmenter)
             if not detected:
                 self._smoothed_faces = []
             elif len(detected) == len(self._smoothed_faces):
@@ -235,6 +442,18 @@ class FaceBeautyProcessor:
                 ]
             else:
                 self._smoothed_faces = detected
+
+            if pmask is None:
+                self._smoothed_person_mask = None
+            elif self._smoothed_person_mask is not None and self._smoothed_person_mask.shape == pmask.shape:
+                self._smoothed_person_mask = EMA_ALPHA * pmask + (1.0 - EMA_ALPHA) * self._smoothed_person_mask
+            else:
+                self._smoothed_person_mask = pmask
         self._frame_idx += 1
 
-        return warp_frame_with_landmarks(frame_rgb, self._smoothed_faces, params)
+        out = frame_rgb
+        if has_warp and self._smoothed_faces:
+            out = warp_frame_with_landmarks(out, self._smoothed_faces, params)
+        if has_person_fx or has_makeup:
+            out = apply_person_beauty_and_makeup(out, self._smoothed_faces, self._smoothed_person_mask, params)
+        return out

@@ -53,14 +53,14 @@
 #define SIGMA_COLOR 0.22
 #define WHITEN_BETA 2.4
 
-// 亚洲肤色软掩码（覆盖高光偏白与轻微泛红，排除深黑发丝/瞳孔/眉睫）
+// 收紧亚洲肤色软掩码（排除米黄墙面/沙发/深黑发丝/瞳孔）
 float skin_mask(vec3 rgb) {
     float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
     float cb = 0.5 - 0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
     float cr = 0.5 + 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
-    float m_cb = smoothstep(0.25, 0.33, cb) * (1.0 - smoothstep(0.50, 0.55, cb));
-    float m_cr = smoothstep(0.49, 0.53, cr) * (1.0 - smoothstep(0.70, 0.77, cr));
-    float m_luma = smoothstep(0.18, 0.34, luma);
+    float m_cb = smoothstep(0.28, 0.345, cb) * (1.0 - smoothstep(0.465, 0.505, cb));
+    float m_cr = smoothstep(0.515, 0.548, cr) * (1.0 - smoothstep(0.69, 0.75, cr));
+    float m_luma = smoothstep(0.20, 0.36, luma);
     return m_cb * m_cr * m_luma;
 }
 
@@ -138,11 +138,11 @@ vec4 hook() {
         result = mix(result, rosy, beauty_rosy * 0.70 * skin);
     }
 
-    // 5. 自然对比度（护眼眸/眉睫/唇部深邃度，增加立体轮廓感，杜绝发灰发白）
-    if (beauty_contrast > 0.0) {
+    // 5. 人物肤质局部对比度（仅作用在皮肤掩码区，绝不对背景全局拉伸）
+    if (beauty_contrast > 0.0 && skin > 0.0) {
         float c = 1.0 + beauty_contrast * 0.55;
         vec3 contrasted = (result - 0.47) * c + 0.47;
-        result = mix(result, contrasted, 0.50 + 0.50 * skin);
+        result = mix(result, contrasted, skin * 0.88);
     }
 
     // 6. 眉眼发丝细节清晰锐化

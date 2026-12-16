@@ -1,4 +1,4 @@
-"""轻美颜参数面板（非模态）：自然轻美颜预设 + 自定义存档槽 + 肤质/五官分组滑杆。"""
+"""轻美颜参数面板（非模态）：护背景预设 + 自定义存档槽 + 仅人物开关 + 肤质/轻妆容/五官分组滑杆。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
 from inkplayer.core.config import BeautyConfig
@@ -26,8 +26,8 @@ class BeautyPanel(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("轻美颜与自然微调")
-        self.setMinimumWidth(470)
+        self.setWindowTitle("轻美颜、轻妆容与自然微调")
+        self.setMinimumWidth(560)
         self._params = params
         self._custom_params = custom_params if custom_params is not None else replace(params)
         self._sliders: dict[str, QSlider] = {}
@@ -36,7 +36,7 @@ class BeautyPanel(QDialog):
         root = QVBoxLayout(self)
         root.setSpacing(8)
 
-        # 第一行：4 套内置轻美颜预设
+        # 第一行：5 套内置轻美颜预设
         builtin_row = QHBoxLayout()
         builtin_row.setSpacing(6)
         reset_preset: BeautyPreset | None = None
@@ -61,7 +61,7 @@ class BeautyPanel(QDialog):
 
         self._save_custom_btn = QPushButton("存为自定义")
         self._save_custom_btn.setObjectName("presetBtn")
-        self._save_custom_btn.setToolTip("将当前全部滑杆参数保存到「自定义」组并持久记忆")
+        self._save_custom_btn.setToolTip("将当前全部参数（含护背景开关与轻妆容）保存到「自定义」组并持久记忆")
         self._save_custom_btn.clicked.connect(self.save_as_custom)
 
         custom_row.addWidget(self._custom_btn, 1)
@@ -74,13 +74,19 @@ class BeautyPanel(QDialog):
             custom_row.addWidget(reset_btn)
         root.addLayout(custom_row)
 
-        root.addWidget(self._section_label("肤质、光影与对比度（GPU 着色器 · 推荐低中强度）"))
+        self._person_only_chk = QCheckBox("仅美颜人物 · 护背景（使用前景抠图只提亮人物皮肤，墙面与环境保持原画，默认开启）")
+        self._person_only_chk.setChecked(bool(self._params.person_only))
+        self._person_only_chk.setToolTip("开启后由实时人物分割屏蔽背景墙/衣物；关闭则切回纯 GPU 极速模式")
+        self._person_only_chk.toggled.connect(self._on_person_only_toggled)
+        root.addWidget(self._person_only_chk)
+
+        root.addWidget(self._section_label("肤质、美白与立体光影（推荐低中强度）"))
         root.addLayout(self._build_group(SKIN_FIELDS))
 
-        root.addWidget(self._section_label("五官比例微调（人脸识别 · 建议 5%-30% 自然区间）"))
+        root.addWidget(self._section_label("轻妆容与五官比例（人脸定位 · 眼下腮红 / 唇釉 / 自然微调）"))
         root.addLayout(self._build_group(SHAPE_FIELDS))
 
-        hint = QLabel("提示：调出满意效果后点「存为自定义」即可永久保留，切换其他预设对比后可随时切回。")
+        hint = QLabel("提示：想要参考视频“背景不变亮、冷白带眼下粉腮红+唇釉”效果，可直接点「纯欲 · 仅美颜人物」，调好后点「存为自定义」。")
         hint.setObjectName("hintLabel")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -116,6 +122,9 @@ class BeautyPanel(QDialog):
 
     def _sync_sliders(self, cfg: BeautyConfig) -> None:
         self._params = cfg
+        self._person_only_chk.blockSignals(True)
+        self._person_only_chk.setChecked(bool(cfg.person_only))
+        self._person_only_chk.blockSignals(False)
         for name, slider in self._sliders.items():
             val = round(getattr(cfg, name) * SLIDER_MAX)
             slider.blockSignals(True)
@@ -136,6 +145,10 @@ class BeautyPanel(QDialog):
         self.custom_saved.emit(self._custom_params)
         self._save_custom_btn.setText("已保存 ✓")
         QTimer.singleShot(1500, lambda: self._save_custom_btn.setText("存为自定义"))
+
+    def _on_person_only_toggled(self, checked: bool) -> None:
+        self._params = replace(self._params, person_only=checked)
+        self.params_changed.emit(self._params)
 
     def _on_change(self, name: str, value: int) -> None:
         self._value_labels[name].setText(f"{value:3d}%")

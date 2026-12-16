@@ -47,7 +47,7 @@ def test_save_then_load_round_trip(tmp_path):
     cfg.demosaic.command = ["lada-cli", "{input}", "{output}", "--fp16"]
     cfg.demosaic.mode = "full"
     cfg.demosaic.scan_interval_s = 1.5
-    cfg.custom_beauty = BeautyConfig(smooth=0.66, contrast=0.25)
+    cfg.custom_beauty = BeautyConfig(smooth=0.66, contrast=0.25, blush=0.31, lip_tint=0.24, person_only=False)
     cfg.playlist = ["D:/videos/a.mp4", "D:/videos/b.mp4"]
     cfg.last_played = "D:/videos/a.mp4"
     save_config(cfg, path)

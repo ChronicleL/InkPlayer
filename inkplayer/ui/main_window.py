@@ -19,7 +19,7 @@ from inkplayer.core.config import AppConfig, BeautyConfig, InterpolationConfig, 
 from inkplayer.core.gpu import detect_nvidia_gpu
 from inkplayer.core.tasks import TaskHandle, TaskManager
 from inkplayer.features.beauty.controller import BeautyController, warp_params_path
-from inkplayer.features.beauty.presets import has_face_shaping
+from inkplayer.features.beauty.presets import needs_face_pipeline
 from inkplayer.features.demosaic.queue import STATUS_SKIPPED, DemosaicJob, DemosaicQueue
 from inkplayer.features.subtitles.service import generate_subtitles
 from inkplayer.features.video_pipeline import VideoPipelineController
@@ -519,6 +519,8 @@ class MainWindow(QMainWindow):
             return
         self._beauty.enable(self._config.beauty)
         self._sync_face_shaping(self._config.beauty)
+        if self._pipeline.face_shaping:
+            self._beauty.update(self._config.beauty, person_pipeline_active=True)
 
     def _open_beauty_panel(self) -> None:
         if self._beauty_panel is None:
@@ -541,38 +543,49 @@ class MainWindow(QMainWindow):
         self._config.beauty = params
         if not self._beauty.enabled:
             self._sync_beauty_controls(True)
-            self._beauty.enable(params)
+            self._sync_face_shaping(params)
+            self._beauty.enable(params, person_pipeline_active=self._pipeline.face_shaping)
         else:
-            self._beauty.update(params)
-        self._sync_face_shaping(params)
+            self._sync_face_shaping(params)
+            self._beauty.update(params, person_pipeline_active=self._pipeline.face_shaping)
 
     def _sync_face_shaping(self, params: BeautyConfig) -> None:
-        need_shape = self._beauty.enabled and has_face_shaping(params)
-        if not need_shape:
+        need_pipe = self._beauty.enabled and needs_face_pipeline(params)
+        if not need_pipe:
             self._pipeline.set_face_shaping(False, None, None)
             return
         model_file = model_manager.models_dir() / "face-landmarker" / model_manager.FACE_LANDMARKER_FILENAME
-        if model_file.is_file() and model_file.stat().st_size > 0:
+        seg_file = model_manager.models_dir() / "face-landmarker" / model_manager.SELFIE_SEGMENTER_FILENAME
+        models_ready = (
+            model_file.is_file() and model_file.stat().st_size > 0
+            and (not params.person_only or (seg_file.is_file() and seg_file.stat().st_size > 0))
+        )
+        if models_ready:
             try:
                 self._pipeline.set_face_shaping(True, model_file, warp_params_path())
             except Exception as exc:
-                logger.exception("开启五官微调失败")
-                QMessageBox.warning(self, "轻美颜", f"开启五官微调失败：{exc}")
+                logger.exception("开启人物美颜与微调失败")
+                QMessageBox.warning(self, "轻美颜", f"开启人物美颜与微调失败：{exc}")
             return
         if self._current_task is None:
             self._run_task(
-                "准备人脸模型",
-                lambda ctx: (ctx.report(None, "下载人脸关键点模型"), model_manager.ensure_face_landmarker())[1],
+                "准备人脸与人物分割模型",
+                lambda ctx: (
+                    ctx.report(None, "下载人脸关键点与人物分割模型"),
+                    model_manager.ensure_selfie_segmenter() if params.person_only else None,
+                    model_manager.ensure_face_landmarker(),
+                )[-1],
                 self._on_face_model_ready,
             )
 
     def _on_face_model_ready(self, model_path: Path) -> None:
-        if self._beauty.enabled and has_face_shaping(self._config.beauty):
+        if self._beauty.enabled and needs_face_pipeline(self._config.beauty):
             try:
                 self._pipeline.set_face_shaping(True, model_path, warp_params_path())
+                self._beauty.update(self._config.beauty, person_pipeline_active=self._pipeline.face_shaping)
             except Exception as exc:
-                logger.exception("开启五官微调失败")
-                QMessageBox.warning(self, "轻美颜", f"开启五官微调失败：{exc}")
+                logger.exception("开启人物美颜与微调失败")
+                QMessageBox.warning(self, "轻美颜", f"开启人物美颜与微调失败：{exc}")
 
     def _toggle_interpolation(self, checked: bool) -> None:
         if not checked:
