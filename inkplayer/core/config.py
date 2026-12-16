@@ -62,17 +62,17 @@ class TranslateConfig:
 
 @dataclass
 class BeautyConfig:
-    smooth: float = 0.25
-    whiten: float = 0.18
-    sharpen: float = 0.12
-    rosy: float = 0.10
-    cool_white: float = 0.12
-    highlight: float = 0.08
-    contrast: float = 0.08
-    slim_face: float = 0.12
-    big_eyes: float = 0.08
-    chin_v: float = 0.05
-    slim_nose: float = 0.08
+    smooth: float = 0.45
+    whiten: float = 0.20
+    sharpen: float = 0.20
+    rosy: float = 0.14
+    cool_white: float = 0.22
+    highlight: float = 0.18
+    contrast: float = 0.16
+    slim_face: float = 0.26
+    big_eyes: float = 0.22
+    chin_v: float = 0.12
+    slim_nose: float = 0.18
 
 
 @dataclass

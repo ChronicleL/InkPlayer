@@ -111,7 +111,7 @@ def test_beauty_panel_control_bar_and_playlist_offscreen(monkeypatch):
     oxygen = next(p for p in PRESETS if p.key == "oxygen")
     panel.apply_preset(oxygen)
     assert emitted[-1] == oxygen.config
-    assert oxygen.config.slim_face <= 0.15
+    assert oxygen.config.slim_face <= 0.30
 
     bar = ControlBar()
     bar.apply_theme("light")

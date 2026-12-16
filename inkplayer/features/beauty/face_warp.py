@@ -127,32 +127,32 @@ def warp_frame_with_landmarks(
         axis_x = eye_vec / eye_span
         axis_y = np.array([-axis_x[1], axis_x[0]], dtype=np.float32)
 
-        # 1. 大眼：100% 满拉最大 13%，日常 8%-12% 时放大约 1%-1.6%
+        # 1. 大眼：100% 满拉最大 28%，日常 20%-32% 时放大约 6%-9%（眼神明显亮大而不夸张）
         if big_eyes > 0.0:
-            eye_r = eye_span * 0.30
-            eye_k = big_eyes * 0.13
+            eye_r = eye_span * 0.36
+            eye_k = big_eyes * 0.28
             _add_magnify(dx, dy, grid_x, grid_y, left_eye_c, eye_r, eye_k)
             _add_magnify(dx, dy, grid_x, grid_y, right_eye_c, eye_r, eye_k)
 
-        # 2. 瘦脸：沿面部横轴水平内收，100% 满拉最大仅内收 5.5% 眼距，日常 12% 时仅 ~0.66%
+        # 2. 瘦脸：沿面部横轴水平内收，100% 满拉最大内收 16% 眼距，日常 24%-36% 时清晰柔和而不扯成三角脸
         if slim_face > 0.0:
-            cheek_r = eye_span * 0.72
-            shift = eye_span * 0.055 * slim_face
+            cheek_r = eye_span * 0.85
+            shift = eye_span * 0.16 * slim_face
             _merge_push(dx, dy, grid_x, grid_y, pts[LEFT_CHEEK_UPPER], axis_x * shift, cheek_r)
-            _merge_push(dx, dy, grid_x, grid_y, pts[LEFT_JAW_LOWER], axis_x * (shift * 0.9), cheek_r * 0.9)
+            _merge_push(dx, dy, grid_x, grid_y, pts[LEFT_JAW_LOWER], axis_x * (shift * 0.88), cheek_r * 0.92)
             _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_CHEEK_UPPER], -axis_x * shift, cheek_r)
-            _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_JAW_LOWER], -axis_x * (shift * 0.9), cheek_r * 0.9)
+            _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_JAW_LOWER], -axis_x * (shift * 0.88), cheek_r * 0.92)
 
         # 3. 下巴微调：轻微沿纵轴微提下巴尖，不挤压两侧成三角
         if chin_v > 0.0:
-            chin_r = eye_span * 0.55
-            chin_shift = -axis_y * (eye_span * 0.045 * chin_v)
+            chin_r = eye_span * 0.60
+            chin_shift = -axis_y * (eye_span * 0.10 * chin_v)
             _merge_push(dx, dy, grid_x, grid_y, pts[CHIN_TIP_PT], chin_shift, chin_r)
 
-        # 4. 瘦鼻：鼻翼沿横轴向鼻尖微收，100% 满拉最多收 4% 眼距
+        # 4. 瘦鼻：鼻翼沿横轴向鼻尖微收，100% 满拉最多收 11% 眼距
         if slim_nose > 0.0:
-            nose_r = eye_span * 0.30
-            nose_shift = eye_span * 0.04 * slim_nose
+            nose_r = eye_span * 0.34
+            nose_shift = eye_span * 0.11 * slim_nose
             _merge_push(dx, dy, grid_x, grid_y, pts[LEFT_NOSE_PT], axis_x * nose_shift, nose_r)
             _merge_push(dx, dy, grid_x, grid_y, pts[RIGHT_NOSE_PT], -axis_x * nose_shift, nose_r)
 
