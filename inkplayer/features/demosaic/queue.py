@@ -12,16 +12,19 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
-from inkplayer.features.demosaic.lada_runner import output_path_for, run_demosaic
+from inkplayer.features.demosaic.lada_runner import output_path_for
+from inkplayer.features.demosaic.scanner import DEFAULT_SCAN_INTERVAL_S
+from inkplayer.features.demosaic.smart_runner import MODE_SMART, DemosaicOutcome, run_smart_demosaic
 
 logger = logging.getLogger(__name__)
 
 STATUS_QUEUED = "queued"
 STATUS_RUNNING = "running"
 STATUS_COMPLETED = "completed"
+STATUS_SKIPPED = "skipped"
 STATUS_FAILED = "failed"
 STATUS_CANCELLED = "cancelled"
-_DONE_STATUSES = {STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED}
+_DONE_STATUSES = {STATUS_COMPLETED, STATUS_SKIPPED, STATUS_FAILED, STATUS_CANCELLED}
 
 
 @dataclass
@@ -29,6 +32,7 @@ class DemosaicJob:
     job_id: str
     source: Path
     output: Path
+    mode: str = MODE_SMART
     status: str = STATUS_QUEUED
     progress: float | None = 0.0
     message: str = "排队中"
@@ -45,11 +49,19 @@ class DemosaicQueue(QObject):
     job_failed = Signal(object)
 
     _worker_progress = Signal(str, float, str)
-    _worker_done = Signal(str, str, str)
+    _worker_done = Signal(str, str, str, str)
 
-    def __init__(self, parent: QObject | None = None, runner: Callable = run_demosaic) -> None:
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        runner: Callable = run_smart_demosaic,
+        scan_interval_getter: Callable[[], float] | None = None,
+        hf_endpoint_getter: Callable[[], str] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._runner = runner
+        self._scan_interval_getter = scan_interval_getter or (lambda: DEFAULT_SCAN_INTERVAL_S)
+        self._hf_endpoint_getter = hf_endpoint_getter or (lambda: "")
         self._jobs: list[DemosaicJob] = []
         self._command: list[str] = []
         self._running_id: str | None = None
@@ -71,7 +83,7 @@ class DemosaicQueue(QObject):
         job = self.get(self._running_id)
         return job.progress if job is not None else None
 
-    def enqueue(self, paths: list[Path], command: list[str]) -> list[DemosaicJob]:
+    def enqueue(self, paths: list[Path], command: list[str], mode: str = MODE_SMART) -> list[DemosaicJob]:
         self._command = list(command)
         reserved = {j.output for j in self._jobs if j.status not in _DONE_STATUSES}
         created: list[DemosaicJob] = []
@@ -84,6 +96,7 @@ class DemosaicQueue(QObject):
                 job_id=uuid.uuid4().hex[:8],
                 source=path,
                 output=target,
+                mode=mode,
             )
             self._jobs.append(job)
             created.append(job)
@@ -92,12 +105,14 @@ class DemosaicQueue(QObject):
             self._start_next()
         return created
 
-    def retry(self, job_id: str, command: list[str] | None = None) -> DemosaicJob | None:
+    def retry(self, job_id: str, command: list[str] | None = None, mode: str | None = None) -> DemosaicJob | None:
         job = self.get(job_id)
-        if job is None or job.status not in (STATUS_FAILED, STATUS_CANCELLED):
+        if job is None or job.status not in (STATUS_FAILED, STATUS_CANCELLED, STATUS_SKIPPED):
             return None
         if command is not None:
             self._command = list(command)
+        if mode is not None:
+            job.mode = mode
         reserved = {j.output for j in self._jobs if j.job_id != job_id and j.status not in _DONE_STATUSES}
         job.output = output_path_for(job.source, reserved=reserved)
         job.status = STATUS_QUEUED
@@ -150,14 +165,17 @@ class DemosaicQueue(QObject):
             return
         nxt.status = STATUS_RUNNING
         nxt.progress = None
-        nxt.message = "启动中..."
+        nxt.message = "准备中..."
         self._running_id = nxt.job_id
         self.jobs_changed.emit()
 
-        cmd = list(self._command)
         threading.Thread(
             target=self._run_worker,
-            args=(nxt.job_id, nxt.source, nxt.output, cmd, nxt.cancel_event),
+            args=(
+                nxt.job_id, nxt.source, nxt.output, list(self._command),
+                nxt.mode, self._scan_interval_getter(), self._hf_endpoint_getter(),
+                nxt.cancel_event,
+            ),
             name=f"demosaic-{nxt.job_id}",
             daemon=True,
         ).start()
@@ -168,6 +186,9 @@ class DemosaicQueue(QObject):
         source: Path,
         output: Path,
         command: list[str],
+        mode: str,
+        scan_interval_s: float,
+        hf_endpoint: str,
         cancel_event: threading.Event,
     ) -> None:
         ctx = TaskContext(
@@ -177,14 +198,29 @@ class DemosaicQueue(QObject):
             cancel_event=cancel_event,
         )
         try:
-            final_out = self._runner(source, command, ctx, output_path=output)
+            if self._runner is run_smart_demosaic:
+                result = self._runner(
+                    source, command, ctx,
+                    mode=mode,
+                    scan_interval_s=scan_interval_s,
+                    hf_endpoint=hf_endpoint,
+                    output_path=output,
+                )
+            else:
+                result = self._runner(source, command, ctx, output_path=output)
         except TaskCancelled:
-            self._worker_done.emit(job_id, STATUS_CANCELLED, "")
+            self._worker_done.emit(job_id, STATUS_CANCELLED, "", "已取消")
         except Exception as exc:
             logger.exception("去马赛克任务失败 job=%s", job_id)
-            self._worker_done.emit(job_id, STATUS_FAILED, str(exc))
+            self._worker_done.emit(job_id, STATUS_FAILED, str(exc), "失败")
         else:
-            self._worker_done.emit(job_id, STATUS_COMPLETED, str(final_out))
+            if isinstance(result, DemosaicOutcome):
+                if result.status == "no_mosaic":
+                    self._worker_done.emit(job_id, STATUS_SKIPPED, "", result.message)
+                else:
+                    self._worker_done.emit(job_id, STATUS_COMPLETED, str(result.output), result.message)
+            else:
+                self._worker_done.emit(job_id, STATUS_COMPLETED, str(result), "已完成")
 
     def _on_worker_progress(self, job_id: str, fraction: float, message: str) -> None:
         job = self.get(job_id)
@@ -194,7 +230,7 @@ class DemosaicQueue(QObject):
         job.message = message
         self.job_updated.emit(job_id)
 
-    def _on_worker_done(self, job_id: str, status: str, payload: str) -> None:
+    def _on_worker_done(self, job_id: str, status: str, payload: str, message: str) -> None:
         job = self.get(job_id)
         self._running_id = None
         if job is not None:
@@ -202,7 +238,12 @@ class DemosaicQueue(QObject):
             if status == STATUS_COMPLETED:
                 job.output = Path(payload)
                 job.progress = 1.0
-                job.message = "已完成"
+                job.message = message or "已完成"
+                self.job_finished.emit(job)
+            elif status == STATUS_SKIPPED:
+                job.progress = 1.0
+                job.message = message or "未检测到马赛克"
+                job.error = "若确认存在极微弱马赛克，可切换为「全片扫描去码」模式后点击重试"
                 self.job_finished.emit(job)
             elif status == STATUS_CANCELLED:
                 job.message = "已取消"

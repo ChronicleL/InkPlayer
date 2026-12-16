@@ -319,14 +319,14 @@ def build_stylesheet(theme: str) -> str:
         margin: -4px 0;
         border-radius: 5px;
     }}
-    QComboBox, QLineEdit, QPlainTextEdit, QSpinBox {{
+    QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
         background-color: {p['surface_alt']};
         color: {p['text_bright']};
         border: 1px solid {p['border']};
         border-radius: 4px;
         padding: 3px 6px;
     }}
-    QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{
+    QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
         border-color: {p['accent']};
     }}
     QListWidget {{

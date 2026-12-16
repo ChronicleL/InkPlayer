@@ -98,7 +98,7 @@ def test_demosaic_queue_runs_sequentially_with_suffix(monkeypatch, media):
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication(sys.argv)
-    queue = DemosaicQueue()
+    queue = DemosaicQueue(runner=run_demosaic)
     finished = []
     queue.job_finished.connect(finished.append)
     jobs = queue.enqueue([media, media], _template(FAKE_OK))

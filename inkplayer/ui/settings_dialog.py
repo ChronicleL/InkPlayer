@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -114,6 +114,21 @@ class SettingsDialog(QDialog):
         root = QVBoxLayout(page)
         form = QFormLayout()
 
+        self._demosaic_mode = QComboBox()
+        self._demosaic_mode.addItem("智能分段（先扫描有码段再处理，推荐）", "smart")
+        self._demosaic_mode.addItem("全片扫描去码（逐帧完整处理）", "full")
+        mode_idx = self._demosaic_mode.findData(self._config.demosaic.mode)
+        if mode_idx >= 0:
+            self._demosaic_mode.setCurrentIndex(mode_idx)
+        form.addRow("处理模式", self._demosaic_mode)
+
+        self._scan_interval = QDoubleSpinBox()
+        self._scan_interval.setRange(0.5, 5.0)
+        self._scan_interval.setSingleStep(0.5)
+        self._scan_interval.setSuffix(" 秒")
+        self._scan_interval.setValue(float(self._config.demosaic.scan_interval_s))
+        form.addRow("扫描步长", self._scan_interval)
+
         self._demosaic_profile = QComboBox()
         for label, _ in DEMOSAIC_SPEED_PROFILES:
             self._demosaic_profile.addItem(label)
@@ -195,4 +210,6 @@ class SettingsDialog(QDialog):
         cfg.interpolation.multiplier = self._interp_multiplier.value()
         lines = self._demosaic_command.toPlainText().splitlines()
         cfg.demosaic.command = [line.strip() for line in lines if line.strip()]
+        cfg.demosaic.mode = self._demosaic_mode.currentData() or "smart"
+        cfg.demosaic.scan_interval_s = float(self._scan_interval.value())
         return cfg

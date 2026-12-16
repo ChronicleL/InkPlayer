@@ -20,7 +20,7 @@ from inkplayer.core.gpu import detect_nvidia_gpu
 from inkplayer.core.tasks import TaskHandle, TaskManager
 from inkplayer.features.beauty.controller import BeautyController, warp_params_path
 from inkplayer.features.beauty.presets import has_face_shaping
-from inkplayer.features.demosaic.queue import DemosaicJob, DemosaicQueue
+from inkplayer.features.demosaic.queue import STATUS_SKIPPED, DemosaicJob, DemosaicQueue
 from inkplayer.features.subtitles.service import generate_subtitles
 from inkplayer.features.video_pipeline import VideoPipelineController
 from inkplayer.player.mpv_widget import MpvWidget
@@ -98,7 +98,11 @@ class MainWindow(QMainWindow):
         self._position = 0.0
         self._tasks = TaskManager(self)
         self._current_task: TaskHandle | None = None
-        self._demosaic_queue = DemosaicQueue(self)
+        self._demosaic_queue = DemosaicQueue(
+            self,
+            scan_interval_getter=lambda: self._config.demosaic.scan_interval_s,
+            hf_endpoint_getter=lambda: self._config.hf_endpoint,
+        )
         self._resize_edges: Qt.Edge = Qt.Edge(0)
         self._resize_origin: QPoint | None = None
         self._resize_geom: QRect | None = None
@@ -620,6 +624,8 @@ class MainWindow(QMainWindow):
                 self._demosaic_queue,
                 current_media_getter=lambda: self._player.current_path,
                 command_getter=lambda: list(self._config.demosaic.command),
+                mode_getter=lambda: self._config.demosaic.mode,
+                mode_setter=self._on_demosaic_mode_changed,
                 parent=self,
             )
             self._demosaic_dialog.setStyleSheet(build_stylesheet(self._config.theme))
@@ -629,12 +635,22 @@ class MainWindow(QMainWindow):
         self._demosaic_dialog.raise_()
         self._demosaic_dialog.activateWindow()
 
+    def _on_demosaic_mode_changed(self, mode: str) -> None:
+        self._config.demosaic.mode = mode
+        try:
+            save_config(self._config)
+        except OSError:
+            logger.exception("保存去马赛克模式失败")
+
     def _sync_demosaic_button(self) -> None:
         active = self._demosaic_queue.active_jobs()
         self._controls.set_demosaic_status(len(active), self._demosaic_queue.current_progress())
 
     def _on_demosaic_job_finished(self, job: DemosaicJob) -> None:
-        self._show_status_message(f"去马赛克导出完成：{job.output.name}")
+        if job.status == STATUS_SKIPPED:
+            self._show_status_message(f"未检测到马赛克，已跳过：{job.source.name}")
+        else:
+            self._show_status_message(f"去马赛克导出完成：{job.output.name}")
 
     def _on_demosaic_job_failed(self, job: DemosaicJob) -> None:
         self._show_status_message(f"去马赛克失败：{job.source.name}")

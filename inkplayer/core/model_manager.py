@@ -44,6 +44,10 @@ _SPECS = (
     ModelSpec("nllb-200-distilled-600m-ct2", "JustFrederik/nllb-200-distilled-600M-ct2-int8", "CC-BY-NC-4.0",
               "NLLB-200 600M 离线翻译（CT2 int8，自带分词文件，非商用许可）",
               revision="302d78f00e6fdb50a1064059df7c392b735e9d05"),
+    ModelSpec("demosaic-detector-v4-fast", "LIGA1998/Lada-ONNX", "AGPL-3.0",
+              "Lada v4-fast 马赛克快速检测模型（ONNX，仅用于片段扫描）",
+              allow_patterns=("lada_mosaic_detection_model_v4_fast_dynamic_fp16.onnx",),
+              revision="6c2380793b7c0d605089238b1092bebd0c16e220"),
 )
 
 MODELS: dict[str, ModelSpec] = {spec.key: spec for spec in _SPECS}

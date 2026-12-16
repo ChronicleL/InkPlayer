@@ -88,6 +88,8 @@ def _default_lada_command() -> list[str]:
 @dataclass
 class DemosaicConfig:
     command: list[str] = field(default_factory=_default_lada_command)
+    mode: str = "smart"  # smart | full
+    scan_interval_s: float = 1.0
 
 
 @dataclass
