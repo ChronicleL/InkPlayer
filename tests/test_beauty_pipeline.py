@@ -119,11 +119,12 @@ def test_person_beauty_preserves_background_and_offloads_gpu_shader():
     pts[33], pts[263] = [28.0, 48.0], [52.0, 48.0]
     pts[50], pts[280] = [28.0, 66.0], [52.0, 66.0]
     pts[111], pts[340] = [28.0, 56.0], [52.0, 56.0]
+    pts[117], pts[346] = [28.0, 58.0], [52.0, 58.0]
 
     out = apply_person_beauty_and_makeup(
         img, [pts], pmask,
         {"person_only": True, "whiten": 0.30, "cool_white": 0.35, "highlight": 0.2,
-         "rosy": 0.1, "contrast": 0.15, "blush": 0.30, "lip_tint": 0.0},
+         "rosy": 0.1, "contrast": 0.15, "blush": 0.34, "lip_tint": 0.30, "eye_makeup": 0.35},
     )
     # 墙面右侧远离边界像素必须严格保持原样
     assert np.array_equal(out[:, 110:], img[:, 110:])

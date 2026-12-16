@@ -52,6 +52,7 @@ def write_warp_params(params: BeautyConfig, enabled: bool) -> None:
         "contrast": params.contrast if on else 0.0,
         "blush": params.blush if on else 0.0,
         "lip_tint": params.lip_tint if on else 0.0,
+        "eye_makeup": params.eye_makeup if on else 0.0,
         "slim_face": params.slim_face if on else 0.0,
         "big_eyes": params.big_eyes if on else 0.0,
         "chin_v": params.chin_v if on else 0.0,

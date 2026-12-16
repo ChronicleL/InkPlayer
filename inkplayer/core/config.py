@@ -71,6 +71,7 @@ class BeautyConfig:
     contrast: float = 0.16
     blush: float = 0.20
     lip_tint: float = 0.18
+    eye_makeup: float = 0.0
     slim_face: float = 0.26
     big_eyes: float = 0.22
     chin_v: float = 0.12

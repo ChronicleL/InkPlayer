@@ -39,11 +39,18 @@ INNER_LIP_INDICES = (
     324, 318, 402, 317, 14, 87, 178, 88, 95,
 )
 # 苹果肌与眼下晕染关键点：(landmark_idx, 相对眼距半径系数, 权重)
-BLUSH_ANCHORS = ((50, 0.30, 0.90), (280, 0.30, 0.90), (111, 0.22, 0.72), (340, 0.22, 0.72))
+BLUSH_ANCHORS = ((117, 0.25, 1.0), (346, 0.25, 1.0), (50, 0.21, 0.70), (280, 0.21, 0.70))
+L_EYE_ALL = (33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7)
+R_EYE_ALL = (362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382)
+# 仅取外眼角 60% 下眼睑做下至晕染，保留内眼角清透感
+L_OUTER_LOWER_LID = (33, 7, 163, 144, 145)
+R_OUTER_LOWER_LID = (374, 373, 390, 249, 263)
+L_UPPER_EYELINER = (33, 246, 161, 160, 159, 158, 157)
+R_UPPER_EYELINER = (385, 386, 387, 388, 466, 263)
 
 DETECT_MAX_SIDE = 320
 DETECT_INTERVAL = 2
-MAKEUP_WORK_SIDE = 360
+MAKEUP_WORK_SIDE = 320
 GRID_SCALE = 4
 EMA_ALPHA = 0.65
 MAX_FACES = 2
@@ -207,10 +214,11 @@ def apply_person_beauty_and_makeup(
     contrast = max(0.0, min(1.0, float(params.get("contrast", 0.0))))
     blush = max(0.0, min(1.0, float(params.get("blush", 0.0))))
     lip_tint = max(0.0, min(1.0, float(params.get("lip_tint", 0.0))))
+    eye_makeup = max(0.0, min(1.0, float(params.get("eye_makeup", 0.0))))
 
-    if not params.get("person_only", False) and blush <= 0.0 and lip_tint <= 0.0:
+    if not params.get("person_only", False) and max(blush, lip_tint, eye_makeup) <= 0.0:
         return frame_rgb
-    if max(whiten, cool_white, rosy, highlight, contrast, blush, lip_tint) <= 0.0:
+    if max(whiten, cool_white, rosy, highlight, contrast, blush, lip_tint, eye_makeup) <= 0.0:
         return frame_rgb
 
     import cv2
@@ -273,39 +281,90 @@ def apply_person_beauty_and_makeup(
             contrasted = (res_s - 0.47) * c + 0.47
             res_s = res_s * (1.0 - skin * 0.80) + contrasted * (skin * 0.80)
 
-    # 4. 苹果肌 & 眼下纯欲粉腮红
-    if blush > 0.0 and faces_pts:
-        blush_s = np.zeros((mh, mw), dtype=np.float32)
-        max_eye_span = 0.0
+    eye_inside = np.zeros((mh, mw), dtype=np.float32)
+    max_eye_span = 0.0
+    if faces_pts:
         for pts in faces_pts:
-            eye_span = float(np.linalg.norm(pts[33] - pts[263])) * sx
-            if eye_span < 4.0:
+            span = float(np.linalg.norm(pts[33] - pts[263])) * sx
+            max_eye_span = max(max_eye_span, span)
+            for poly_idx in (L_EYE_ALL, R_EYE_ALL):
+                cv2.fillPoly(eye_inside, [np.round(pts[list(poly_idx)] * [sx, sy]).astype(np.int32)], 1.0)
+
+    # 4. 轻盈微醺眼妆（外眼角下至粉棕眼影 + 极细内眼线 + 瞳孔亮眼）
+    if eye_makeup > 0.0 and faces_pts and max_eye_span >= 4.0:
+        shadow_s = np.zeros((mh, mw), dtype=np.float32)
+        liner_s = np.zeros((mh, mw), dtype=np.float32)
+        iris_s = np.zeros((mh, mw), dtype=np.float32)
+        for pts in faces_pts:
+            span = float(np.linalg.norm(pts[33] - pts[263])) * sx
+            if span < 4.0:
                 continue
-            max_eye_span = max(max_eye_span, eye_span)
+            for lid in (L_OUTER_LOWER_LID, R_OUTER_LOWER_LID):
+                curve = pts[list(lid)] * [sx, sy]
+                curve[:, 1] += span * 0.028
+                cv2.polylines(shadow_s, [np.round(curve).astype(np.int32)], False, 1.0, max(1, int(round(span * 0.048))))
+            for corner in (33, 263):
+                cv2.circle(
+                    shadow_s,
+                    (int(round(pts[corner, 0] * sx)), int(round(pts[corner, 1] * sy + span * 0.01))),
+                    max(2, int(round(span * 0.04))),
+                    0.75,
+                    -1,
+                )
+            for ulid in (L_UPPER_EYELINER, R_UPPER_EYELINER):
+                curve = pts[list(ulid)] * [sx, sy]
+                curve[:, 1] -= 0.6
+                cv2.polylines(liner_s, [np.round(curve).astype(np.int32)], False, 1.0, max(1, int(round(span * 0.014))))
+            if len(pts) > 474:
+                for ic, ie in ((468, 469), (473, 474)):
+                    rad = max(2, int(round(np.linalg.norm(pts[ic] - pts[ie]) * sx)))
+                    cv2.circle(iris_s, (int(round(pts[ic, 0] * sx)), int(round(pts[ic, 1] * sy))), rad, 1.0, -1)
+
+        shadow_s = np.clip(shadow_s - eye_inside, 0.0, 1.0)
+        shadow_s = cv2.GaussianBlur(shadow_s, (0, 0), max(1.5, max_eye_span * 0.036))
+        shadow_alpha = (np.clip(shadow_s, 0.0, 1.0) * (1.0 - eye_inside))[..., None] * min(0.50, 0.72 * eye_makeup)
+        res_s = res_s * (1.0 - shadow_alpha) + (res_s * np.array([0.92, 0.56, 0.58], dtype=np.float32)) * shadow_alpha
+
+        liner_alpha = cv2.GaussianBlur(liner_s, (3, 3), 0.8)[..., None] * min(0.45, 0.62 * eye_makeup)
+        res_s = res_s * (1.0 - liner_alpha)
+
+        iris_alpha = (cv2.GaussianBlur(iris_s, (3, 3), 0.8) * eye_inside)[..., None] * min(0.45, 0.80 * eye_makeup)
+        bright_iris = np.clip((res_s - 0.18) * 1.28 + 0.20, 0.0, 1.0)
+        res_s = res_s * (1.0 - iris_alpha) + bright_iris * iris_alpha
+
+    # 5. 正片叠底粉嫩腮红（贴合苹果肌与眼下颧骨，不显灰脏）
+    if blush > 0.0 and faces_pts and max_eye_span >= 4.0:
+        blush_s = np.zeros((mh, mw), dtype=np.float32)
+        for pts in faces_pts:
+            span = float(np.linalg.norm(pts[33] - pts[263])) * sx
+            if span < 4.0:
+                continue
             for idx, rad_k, weight in BLUSH_ANCHORS:
                 cx_b = int(round(pts[idx, 0] * sx))
                 cy_b = int(round(pts[idx, 1] * sy))
-                rad = max(3, int(round(eye_span * rad_k)))
+                rad = max(3, int(round(span * rad_k)))
                 cv2.circle(blush_s, (cx_b, cy_b), rad, weight, -1)
-        if max_eye_span >= 4.0:
-            sigma = max(2.0, max_eye_span * 0.24)
-            blush_s = cv2.GaussianBlur(blush_s, (0, 0), sigma)
-            blush_alpha = (np.clip(blush_s, 0.0, 1.0) * np.clip(skin_s * 1.4, 0.0, 1.0))[..., None] * (0.65 * blush)
-            blush_color = np.array([0.89, 0.42, 0.49], dtype=np.float32)
-            res_s = res_s * (1.0 - blush_alpha) + blush_color * blush_alpha
+        sigma = max(2.0, max_eye_span * 0.14)
+        blush_s = cv2.GaussianBlur(blush_s, (0, 0), sigma)
+        blush_alpha = (np.clip(blush_s, 0.0, 1.0) * np.clip(skin_s * 1.2, 0.0, 1.0) * (1.0 - eye_inside))[..., None] * min(0.60, 0.94 * blush)
+        blush_mul = np.array([0.98, 0.73, 0.76], dtype=np.float32)
+        res_s = res_s * (1.0 - blush_alpha) + (res_s * blush_mul) * blush_alpha
 
-    # 5. 水润粉珊瑚唇釉（自动排除内口腔/牙齿）
-    if lip_tint > 0.0 and faces_pts:
-        lip_s = np.zeros((mh, mw), dtype=np.float32)
+    # 6. 清透咬唇渐变唇妆（外淡珊瑚粉、内深玫瑰红，自动排除内口腔/牙齿）
+    if lip_tint > 0.0 and faces_pts and max_eye_span >= 4.0:
+        outer_s = np.zeros((mh, mw), dtype=np.float32)
+        inner_s = np.zeros((mh, mw), dtype=np.float32)
         for pts in faces_pts:
             outer = np.round(pts[list(OUTER_LIP_INDICES)] * [sx, sy]).astype(np.int32)
             inner = np.round(pts[list(INNER_LIP_INDICES)] * [sx, sy]).astype(np.int32)
-            cv2.fillPoly(lip_s, [outer], 1.0)
-            cv2.fillPoly(lip_s, [inner], 0.0)
-        lip_s = cv2.GaussianBlur(lip_s, (5, 5), 1.2)
-        lip_alpha = lip_s[..., None] * (0.68 * lip_tint)
-        lip_color = np.array([0.76, 0.25, 0.30], dtype=np.float32)
-        res_s = res_s * (1.0 - lip_alpha) + lip_color * lip_alpha
+            cv2.fillPoly(outer_s, [outer], 1.0)
+            cv2.fillPoly(inner_s, [inner], 1.0)
+        lip_ring = np.clip(outer_s - inner_s, 0.0, 1.0)
+        inner_blur = cv2.GaussianBlur(inner_s, (0, 0), max(1.5, max_eye_span * 0.055))
+        lip_outer_alpha = cv2.GaussianBlur(lip_ring, (5, 5), 1.4)[..., None] * min(0.45, 0.86 * lip_tint)
+        lip_core_alpha = (lip_ring * np.clip(inner_blur * 2.0, 0.0, 1.0))[..., None] * min(0.50, 0.93 * lip_tint)
+        res_s = res_s * (1.0 - lip_outer_alpha) + (res_s * np.array([0.97, 0.64, 0.68], dtype=np.float32)) * lip_outer_alpha
+        res_s = res_s * (1.0 - lip_core_alpha) + (res_s * np.array([0.86, 0.42, 0.48], dtype=np.float32)) * lip_core_alpha
 
     # 6. 仅对实际发生变化的人物/面部包围盒高精度叠加色调增量，背景零拷贝零修改
     delta_s = np.round((res_s - base_s) * 255.0).astype(np.int16)
@@ -425,8 +484,13 @@ class FaceBeautyProcessor:
             float(params.get("contrast", 0.0)),
             float(params.get("blush", 0.0)),
             float(params.get("lip_tint", 0.0)),
+            float(params.get("eye_makeup", 0.0)),
         ) > 0.0
-        has_makeup = max(float(params.get("blush", 0.0)), float(params.get("lip_tint", 0.0))) > 0.0
+        has_makeup = max(
+            float(params.get("blush", 0.0)),
+            float(params.get("lip_tint", 0.0)),
+            float(params.get("eye_makeup", 0.0)),
+        ) > 0.0
         if not (has_warp or has_person_fx or has_makeup):
             return frame_rgb
 

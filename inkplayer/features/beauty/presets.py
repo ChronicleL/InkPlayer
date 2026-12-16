@@ -28,8 +28,9 @@ PRESETS: tuple[BeautyPreset, ...] = (
             cool_white=0.34,
             highlight=0.22,
             contrast=0.14,
-            blush=0.28,
-            lip_tint=0.26,
+            blush=0.34,
+            lip_tint=0.30,
+            eye_makeup=0.35,
             slim_face=0.16,
             big_eyes=0.26,
             chin_v=0.08,
@@ -155,8 +156,9 @@ SKIN_FIELDS: tuple[tuple[str, str, str], ...] = (
 )
 
 SHAPE_FIELDS: tuple[tuple[str, str, str], ...] = (
-    ("blush", "眼下腮红", "仅在苹果肌与下眼睑叠加日系纯欲粉红晕"),
-    ("lip_tint", "自然唇色", "水润粉珊瑚唇釉提色（自动避开内口腔与牙齿）"),
+    ("eye_makeup", "微醺眼妆", "推荐 25%-45%：外眼角下至粉棕眼影 + 极细内眼线 + 瞳孔亮眼"),
+    ("blush", "眼下腮红", "仅在苹果肌与下眼睑叠加清透正片叠底粉腮红"),
+    ("lip_tint", "自然唇色", "水润咬唇渐变唇釉（外淡粉内微深，自动避开牙齿）"),
     ("slim_face", "瘦脸", "推荐 14%-28%：水平微收下颌颧骨，绝不扯尖成三角脸"),
     ("big_eyes", "大眼", "推荐 15%-30%：柔和放大眼神比例"),
     ("chin_v", "下巴微调", "推荐 5%-15%：轻微修饰下颌线"),
@@ -164,7 +166,7 @@ SHAPE_FIELDS: tuple[tuple[str, str, str], ...] = (
 )
 
 _WARP_FIELDS = ("slim_face", "big_eyes", "chin_v", "slim_nose")
-_PERSON_EFFECT_FIELDS = ("whiten", "cool_white", "rosy", "highlight", "contrast", "blush", "lip_tint")
+_PERSON_EFFECT_FIELDS = ("whiten", "cool_white", "rosy", "highlight", "contrast", "blush", "lip_tint", "eye_makeup")
 
 
 def has_face_shaping(params: BeautyConfig) -> bool:
