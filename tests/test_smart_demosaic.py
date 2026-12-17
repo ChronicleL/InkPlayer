@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import sys
+import types
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
 from inkplayer.core.cancellation import TaskContext
-from inkplayer.features.demosaic import smart_runner
+from inkplayer.features.demosaic import scanner, smart_runner
 from inkplayer.features.demosaic.scanner import MosaicSegment, VideoProbeInfo, merge_hit_timestamps, prepare_yolo_batch
 from inkplayer.features.demosaic.smart_runner import build_timeline, run_smart_demosaic
 
@@ -30,6 +32,51 @@ def test_build_timeline_alternates_clean_and_mosaic_chunks():
         (True, 25.0, 30.0),
         (False, 30.0, 40.0),
     ]
+
+
+def _fake_av_container(start_s: float, duration_s: int, time_base: Fraction):
+    """模拟 PyAV：每秒一帧，帧时间戳从 start_s 开始（蓝光 m2ts 常见约 600 秒）。"""
+    frames = [
+        types.SimpleNamespace(pts=int((start_s + t) / time_base), time_base=time_base, to_ndarray=lambda format: "frame")
+        for t in range(duration_s)
+    ]
+    container = types.SimpleNamespace(
+        start_time=int(start_s * 1_000_000),
+        streams=types.SimpleNamespace(video=[types.SimpleNamespace(codec_context=types.SimpleNamespace())]),
+        decode=lambda video: iter(frames),
+    )
+
+    class Opened:
+        def __enter__(self):
+            return container
+
+        def __exit__(self, *exc):
+            return False
+
+    fake_av = types.ModuleType("av")
+    fake_av.time_base = 1_000_000
+    fake_av.open = lambda path: Opened()
+    return fake_av
+
+
+def test_scan_times_are_relative_to_file_start_for_m2ts(monkeypatch, tmp_path):
+    # 回归：m2ts 时间戳从约 600 秒开始，未减文件起点时 30 秒的片子所有命中都超出时长，被误报"未检测到马赛克"
+    duration = 30
+    monkeypatch.setitem(sys.modules, "av", _fake_av_container(600.0, duration, Fraction(1, 90000)))
+    monkeypatch.setattr(scanner, "probe_video", lambda p: VideoProbeInfo(
+        duration=float(duration), fps=Fraction(1), width=64, height=36, codec_name="h264", has_audio=False,
+    ))
+    session = types.SimpleNamespace(
+        get_inputs=lambda: [types.SimpleNamespace(name="images")],
+        run=lambda names, feed: [list(feed.values())[0]],
+    )
+    monkeypatch.setattr(scanner, "create_detector_session", lambda f: session)
+    monkeypatch.setattr(scanner, "prepare_yolo_batch", lambda frames, input_size: frames)
+    monkeypatch.setattr(scanner, "_has_mosaic_in_outputs", lambda out, thr: [True] * len(out))  # 每帧都有码
+    (tmp_path / scanner.DETECTOR_FILENAME).write_bytes(b"")
+
+    segments, _ = scanner.scan_mosaic_segments(tmp_path / "movie.m2ts", tmp_path, TaskContext(), sample_interval_s=1.0)
+    assert segments == [MosaicSegment(0.0, float(duration))]
 
 
 def test_prepare_yolo_batch_letterbox_shape_and_dtype():

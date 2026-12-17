@@ -76,6 +76,12 @@ def probe_video(media_path: Path) -> VideoProbeInfo:
         )
 
 
+def seconds_from_file_start(pts: int, time_base: Fraction, container_start_s: float) -> float:
+    """帧时间换算成相对文件起点的秒数。.ts / .m2ts 的时间戳常从几百秒开始，
+    而后续切段用的 ffmpeg -ss 是从文件起点算的，不减掉起点会漏检或整体错位。"""
+    return float(pts * time_base) - container_start_s
+
+
 def merge_hit_timestamps(
     timestamps: list[float],
     duration: float,
@@ -188,10 +194,14 @@ def scan_mosaic_segments(
         vs = container.streams.video[0]
         vs.thread_type = "AUTO"
         vs.codec_context.skip_frame = "NONREF"
+        container_start_s = (container.start_time or 0) / av.time_base  # 容器起点，单位微秒
         for frame in container.decode(video=0):
             if ctx.cancel_event.is_set():
                 raise TaskCancelled()
-            ts = float(frame.pts * frame.time_base) if frame.pts is not None else next_sample
+            if frame.pts is None:
+                ts = next_sample
+            else:
+                ts = seconds_from_file_start(frame.pts, frame.time_base, container_start_s)
             if ts + 1e-4 < next_sample:
                 continue
             buf_frames.append(frame.to_ndarray(format="rgb24"))
