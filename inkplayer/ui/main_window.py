@@ -46,6 +46,8 @@ STATUS_MESSAGE_MS = 5000
 TRACK_REBUILD_DELAY_MS = 150
 DEFAULT_SIZE = (1280, 760)
 RESIZE_MARGIN = 6
+# 退出时等待去码工作线程删除半成品的上限（结束子进程本身是立即的）
+DEMOSAIC_SHUTDOWN_WAIT_S = 15
 
 
 class _WatermarkOverlay(QWidget):
@@ -728,14 +730,30 @@ class MainWindow(QMainWindow):
                 logger.exception("更新插帧设置失败")
                 QMessageBox.warning(self, "插帧", f"更新插帧设置失败：{exc}")
 
+    def _confirm_quit_with_demosaic_jobs(self) -> bool:
+        pending = len(self._demosaic_queue.active_jobs())
+        if pending == 0:
+            return True
+        answer = QMessageBox.question(
+            self, "退出 InkPlayer",
+            f"还有 {pending} 个去马赛克任务未完成（含排队中）。\n退出会取消这些任务，并删除未完成的导出文件。\n\n确定退出吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def closeEvent(self, event: Any) -> None:
+        if not self._confirm_quit_with_demosaic_jobs():
+            event.ignore()
+            return
         self._config.player.volume = self._controls.volume()
         self._config.playlist = [str(p) for p in self._playlist.paths()]
         try:
             save_config(self._config)
         except OSError:
             logger.exception("保存配置失败")
-        self._demosaic_queue.cancel_all()
+        if not self._demosaic_queue.shutdown(DEMOSAIC_SHUTDOWN_WAIT_S):
+            logger.warning("去马赛克任务未能在 %ss 内结束，可能残留未完成的导出文件", DEMOSAIC_SHUTDOWN_WAIT_S)
         self._tasks.cancel_all()
         self._player.shutdown()
         super().closeEvent(event)

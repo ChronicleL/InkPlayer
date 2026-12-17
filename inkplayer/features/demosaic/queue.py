@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
-from inkplayer.features.demosaic.lada_runner import output_path_for
+from inkplayer.features.demosaic.lada_runner import output_path_for, terminate_active_processes
 from inkplayer.features.demosaic.scanner import DEFAULT_SCAN_INTERVAL_S
 from inkplayer.features.demosaic.smart_runner import MODE_SMART, DemosaicOutcome, run_smart_demosaic
 
@@ -65,6 +65,7 @@ class DemosaicQueue(QObject):
         self._jobs: list[DemosaicJob] = []
         self._command: list[str] = []
         self._running_id: str | None = None
+        self._worker: threading.Thread | None = None
         self._worker_progress.connect(self._on_worker_progress)
         self._worker_done.connect(self._on_worker_done)
 
@@ -157,6 +158,19 @@ class DemosaicQueue(QObject):
         if changed:
             self.jobs_changed.emit()
 
+    def shutdown(self, timeout_s: float) -> bool:
+        """程序退出前调用：取消全部任务、立即结束运行中的子进程，并等待工作线程删除半成品。
+
+        工作线程是守护线程，不等它的话解释器退出时会被直接杀掉，来不及清理。返回是否在超时内结束。
+        """
+        self.cancel_all()
+        terminate_active_processes()
+        worker = self._worker
+        if worker is None:
+            return True
+        worker.join(timeout_s)
+        return not worker.is_alive()
+
     def _start_next(self) -> None:
         if self._running_id is not None:
             return
@@ -169,7 +183,7 @@ class DemosaicQueue(QObject):
         self._running_id = nxt.job_id
         self.jobs_changed.emit()
 
-        threading.Thread(
+        self._worker = threading.Thread(
             target=self._run_worker,
             args=(
                 nxt.job_id, nxt.source, nxt.output, list(self._command),
@@ -178,7 +192,8 @@ class DemosaicQueue(QObject):
             ),
             name=f"demosaic-{nxt.job_id}",
             daemon=True,
-        ).start()
+        )
+        self._worker.start()
 
     def _run_worker(
         self,

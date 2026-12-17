@@ -1,5 +1,7 @@
+import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -115,6 +117,70 @@ def test_demosaic_queue_runs_sequentially_with_suffix(monkeypatch, media):
 
     assert len(finished) == 2
     assert all(j.status == STATUS_COMPLETED and j.output.exists() for j in queue.jobs())
+
+
+def _wait_until(predicate, timeout_s=10.0):
+    deadline = time.monotonic() + timeout_s
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("等待超时")
+        time.sleep(0.02)
+
+
+def _pid_alive(pid: int) -> bool:
+    out = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, errors="replace",
+    ).stdout
+    return str(pid) in out
+
+
+def test_queue_shutdown_stops_running_lada_and_removes_partial(monkeypatch, media):
+    # 回归：关闭播放器时只发取消信号不等待，守护线程随解释器退出被杀，lada 在后台继续跑并留下半成品
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication(sys.argv)
+    queue = DemosaicQueue(runner=run_demosaic)
+    queue.enqueue([media], _template(FAKE_SLOW))
+    _wait_until(lambda: bool(lada_runner._active_procs))
+    proc = next(iter(lada_runner._active_procs))
+
+    started = time.monotonic()
+    assert queue.shutdown(timeout_s=10) is True
+    assert time.monotonic() - started < 5  # 不能等到假 lada 自己睡完 30 秒
+    assert proc.poll() is not None
+    assert not lada_runner._active_procs
+    assert not list(media.parent.glob("*.partial.*"))
+    assert not (media.parent / "video_demosaic.mp4").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="进程树结束只在 Windows 上用 taskkill 实现")
+def test_cancel_also_kills_processes_spawned_by_lada(monkeypatch, media):
+    # lada 可能再启动 ffmpeg 等子进程；只结束 lada 本身时它们会继续运行、占着工作目录，
+    # 而且它们继承了输出管道，读输出的循环要等它们自己退出，取消会卡住很久
+    spawns_child = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(f'child={child.pid}', flush=True)\n"
+        "print('1%', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    child_pids = []
+    original_parse = lada_runner.parse_progress
+
+    def capture_child_pid(line):
+        if line.startswith("child="):
+            child_pids.append(int(line.split("=")[1]))
+        return original_parse(line)
+
+    monkeypatch.setattr(lada_runner, "parse_progress", capture_child_pid)
+    cancel = threading.Event()
+    ctx = TaskContext(report_callback=lambda f, m: f > 0 and cancel.set(), cancel_event=cancel)
+    started = time.monotonic()
+    with pytest.raises(TaskCancelled):
+        run_demosaic(media, _template(spawns_child), ctx)
+    assert time.monotonic() - started < 10
+    assert child_pids and not _pid_alive(child_pids[0])
 
 
 def test_resolve_executable_falls_back_to_extra_paths(monkeypatch, tmp_path):

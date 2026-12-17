@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import uuid
@@ -16,7 +15,7 @@ from inkplayer.core import model_manager
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
 from inkplayer.core.gpu import detect_nvidia_gpu
 from inkplayer.features.demosaic.lada_runner import (
-    _terminate_on_cancel, output_path_for, resolve_executable, run_demosaic,
+    _terminate_on_cancel, forget_process, output_path_for, resolve_executable, run_demosaic, spawn_process,
 )
 from inkplayer.features.demosaic.scanner import (
     DEFAULT_SCAN_INTERVAL_S, MosaicSegment, VideoProbeInfo, probe_video, scan_mosaic_segments,
@@ -75,15 +74,14 @@ def build_timeline(segments: list[MosaicSegment], duration: float) -> list[tuple
 def _run_ffmpeg(args: list[str], ctx: TaskContext) -> None:
     if ctx.cancel_event.is_set():
         raise TaskCancelled()
-    proc = subprocess.Popen(
-        args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    watcher = threading.Thread(target=_terminate_on_cancel, args=(proc, ctx.cancel_event), daemon=True)
-    watcher.start()
-    out_tail = proc.stdout.read()[-600:] if proc.stdout is not None else ""
-    code = proc.wait()
+    proc = spawn_process(args)
+    try:
+        watcher = threading.Thread(target=_terminate_on_cancel, args=(proc, ctx.cancel_event), daemon=True)
+        watcher.start()
+        out_tail = proc.stdout.read()[-600:] if proc.stdout is not None else ""
+        code = proc.wait()
+    finally:
+        forget_process(proc)
     if ctx.cancel_event.is_set():
         raise TaskCancelled()
     if code != 0:

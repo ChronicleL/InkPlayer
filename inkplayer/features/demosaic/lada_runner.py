@@ -29,6 +29,51 @@ ERROR_PREVIEW_CHARS = 800
 CANCEL_POLL_S = 0.5
 TERMINATE_TIMEOUT_S = 10
 _PROGRESS_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# 正在运行的 lada / ffmpeg 子进程。程序退出时要逐个结束：Windows 上父进程退出不会连带结束子进程
+_active_procs: set[subprocess.Popen] = set()
+_active_lock = threading.Lock()
+
+
+def spawn_process(command: list[str]) -> subprocess.Popen:
+    """启动子进程（合并 stdout/stderr 为文本流）并登记，结束后须调用 forget_process。"""
+    proc = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW,
+    )
+    with _active_lock:
+        _active_procs.add(proc)
+    return proc
+
+
+def forget_process(proc: subprocess.Popen) -> None:
+    with _active_lock:
+        _active_procs.discard(proc)
+
+
+def kill_process_tree(proc: subprocess.Popen) -> None:
+    """连同子进程派生的进程一起结束（lada 可能再启动 ffmpeg 等进程）。"""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            capture_output=True, creationflags=_NO_WINDOW, timeout=TERMINATE_TIMEOUT_S,
+        )
+    else:
+        proc.kill()
+    try:
+        proc.wait(timeout=TERMINATE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def terminate_active_processes() -> None:
+    with _active_lock:
+        procs = list(_active_procs)
+    for proc in procs:
+        kill_process_tree(proc)
 
 
 def _extra_search_paths() -> list[str]:
@@ -114,11 +159,7 @@ def output_path_for(
 def _terminate_on_cancel(proc: subprocess.Popen, cancel_event: threading.Event) -> None:
     while proc.poll() is None:
         if cancel_event.wait(CANCEL_POLL_S):
-            proc.terminate()
-            try:
-                proc.wait(timeout=TERMINATE_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            kill_process_tree(proc)
             return
 
 
@@ -136,24 +177,23 @@ def run_demosaic(
 
     ctx.report(None, "启动去马赛克")
     try:
-        proc = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        proc = spawn_process(command)
     except FileNotFoundError as exc:
         raise RuntimeError(f"找不到去马赛克程序 {command[0]!r}，请先安装 lada 并在设置中配置命令") from exc
 
-    watcher = threading.Thread(target=_terminate_on_cancel, args=(proc, ctx.cancel_event), daemon=True)
-    watcher.start()
-    tail: deque[str] = deque(maxlen=OUTPUT_TAIL_LINES)
-    if proc.stdout is not None:
-        for line in proc.stdout:  # 文本模式会把 \r 进度刷新也当作换行
-            tail.append(line)
-            progress = parse_progress(line)
-            if progress is not None:
-                ctx.report(progress, f"处理中 {progress:.0%}")
-    return_code = proc.wait()
+    try:
+        watcher = threading.Thread(target=_terminate_on_cancel, args=(proc, ctx.cancel_event), daemon=True)
+        watcher.start()
+        tail: deque[str] = deque(maxlen=OUTPUT_TAIL_LINES)
+        if proc.stdout is not None:
+            for line in proc.stdout:  # 文本模式会把 \r 进度刷新也当作换行
+                tail.append(line)
+                progress = parse_progress(line)
+                if progress is not None:
+                    ctx.report(progress, f"处理中 {progress:.0%}")
+        return_code = proc.wait()
+    finally:
+        forget_process(proc)
 
     if ctx.cancel_event.is_set():
         partial.unlink(missing_ok=True)
