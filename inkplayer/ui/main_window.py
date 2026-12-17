@@ -21,7 +21,7 @@ from inkplayer.core.tasks import TaskHandle, TaskManager
 from inkplayer.features.beauty.controller import BeautyController, warp_params_path
 from inkplayer.features.beauty.presets import needs_face_pipeline
 from inkplayer.features.demosaic.queue import STATUS_SKIPPED, DemosaicJob, DemosaicQueue
-from inkplayer.features.subtitles.service import generate_subtitles
+from inkplayer.features.subtitles.service import SubtitleResult, generate_subtitles
 from inkplayer.features.video_pipeline import VideoPipelineController
 from inkplayer.player.mpv_widget import MpvWidget
 from inkplayer.ui.beauty_panel import BeautyPanel
@@ -630,8 +630,13 @@ class MainWindow(QMainWindow):
         self._run_task(
             "字幕生成",
             lambda ctx: generate_subtitles(media, cfg.asr, translate_cfg, cfg.hf_endpoint, ctx),
-            self._attach_subtitle,
+            self._on_subtitles_ready,
         )
+
+    def _on_subtitles_ready(self, result: SubtitleResult) -> None:
+        self._attach_subtitle(result.path)
+        if result.warning:
+            QMessageBox.warning(self, "字幕生成", result.warning)
 
     def _open_demosaic_dialog(self) -> None:
         if self._demosaic_dialog is None:

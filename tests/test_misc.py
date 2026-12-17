@@ -11,6 +11,7 @@ from inkplayer.core.gpu import parse_nvidia_smi_output, resolve_device
 from inkplayer.features.beauty.controller import BeautyController, shader_opts
 from inkplayer.features.subtitles import service
 from inkplayer.features.subtitles.srt_writer import Segment
+from inkplayer.features.subtitles.translate import TranslationError, to_nllb_code
 
 
 def test_nvidia_smi_parsing():
@@ -113,7 +114,7 @@ def fake_pipeline(monkeypatch, tmp_path):
 
 
 def test_subtitles_written_next_to_video_for_mpv_autoload(fake_pipeline):
-    out = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    out = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext()).path
     assert out == fake_pipeline.with_name("movie.ja.srt")
     assert "こんにちは" in out.read_text(encoding="utf-8")
 
@@ -122,8 +123,8 @@ def test_existing_subtitle_with_same_name_is_never_overwritten(fake_pipeline):
     # 回归：用户下载的 movie.ja.srt 会被 AI 识别结果直接覆盖，且无法恢复
     users_own = fake_pipeline.with_name("movie.ja.srt")
     users_own.write_text("1\n00:00:00,000 --> 00:00:01,000\n用户自己的字幕\n", encoding="utf-8")
-    first = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
-    second = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    first = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext()).path
+    second = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext()).path
     assert "用户自己的字幕" in users_own.read_text(encoding="utf-8")
     assert (first.name, second.name) == ("movie.ja_2.srt", "movie.ja_3.srt")
     assert "こんにちは" in first.read_text(encoding="utf-8")
@@ -132,7 +133,7 @@ def test_existing_subtitle_with_same_name_is_never_overwritten(fake_pipeline):
 def test_same_language_skips_translation(fake_pipeline, monkeypatch):
     monkeypatch.setattr(service, "build_translator", lambda *a: pytest.fail("不应调用翻译"))
     out = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(target_language="ja"), "", TaskContext())
-    assert out.suffix == ".srt"
+    assert out.path.suffix == ".srt"
 
 
 def test_translation_produces_bilingual_ass(fake_pipeline, monkeypatch):
@@ -141,6 +142,36 @@ def test_translation_produces_bilingual_ass(fake_pipeline, monkeypatch):
             return ["你好" for _ in texts]
 
     monkeypatch.setattr(service, "build_translator", lambda *a: FakeTranslator())
-    out = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(), "", TaskContext())
-    assert out.name == "movie.ja-zh.ass"
-    assert "你好" in out.read_text(encoding="utf-8")
+    result = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(), "", TaskContext())
+    assert result.path.name == "movie.ja-zh.ass" and result.warning == ""
+    assert "你好" in result.path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("translate_cfg", [
+    TranslateConfig(backend="offline", target_language="xx"),
+    TranslateConfig(backend="online", api_key=""),
+])
+def test_translation_problems_found_before_long_recognition(fake_pipeline, monkeypatch, translate_cfg):
+    # 回归：识别几十分钟后才报"不支持该语言 / 未填 API Key"，识别全部白做
+    monkeypatch.setattr(service.asr, "transcribe", lambda *a: pytest.fail("翻译跑不了时不应开始识别"))
+    with pytest.raises(TranslationError):
+        service.generate_subtitles(fake_pipeline, AsrConfig(), translate_cfg, "", TaskContext())
+
+
+def test_translation_failure_still_delivers_recognized_subtitles(fake_pipeline, monkeypatch):
+    # 回归：翻译失败时整个任务报错，已写好的 SRT 既不加载也不提示
+    class BrokenTranslator:
+        def translate(self, texts, source, target, ctx):
+            raise TranslationError("在线翻译 HTTP 429")
+
+    monkeypatch.setattr(service, "build_translator", lambda *a: BrokenTranslator())
+    result = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(), "", TaskContext())
+    assert result.path.name == "movie.ja.srt"
+    assert "こんにちは" in result.path.read_text(encoding="utf-8")
+    assert "翻译失败" in result.warning and "429" in result.warning
+
+
+def test_regional_and_cantonese_codes_supported_for_offline_translation():
+    assert to_nllb_code("zh-TW") == "zho_Hant"
+    assert to_nllb_code("yue") == "yue_Hant"
+    assert to_nllb_code("ZH") == "zho_Hans"

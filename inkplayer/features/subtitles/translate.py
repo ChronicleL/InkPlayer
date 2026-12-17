@@ -21,12 +21,16 @@ ONLINE_BATCH_SIZE = 40
 ONLINE_TIMEOUT_S = 120
 ERROR_BODY_PREVIEW_CHARS = 300
 
-# Whisper 语言代码 -> NLLB 语言代码（按需补充）
+# Whisper 语言代码（目标语言也可以写 zh-TW 这类地区写法）-> NLLB 语言代码，键为小写，按需补充
 WHISPER_TO_NLLB = {
-    "zh": "zho_Hans", "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
+    "zh": "zho_Hans", "zh-cn": "zho_Hans", "zh-hans": "zho_Hans",
+    "zh-tw": "zho_Hant", "zh-hk": "zho_Hant", "zh-hant": "zho_Hant",
+    "yue": "yue_Hant",  # Whisper large-v3 / turbo 会把粤语识别为 yue
+    "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
     "fr": "fra_Latn", "de": "deu_Latn", "es": "spa_Latn", "ru": "rus_Cyrl",
     "pt": "por_Latn", "it": "ita_Latn", "vi": "vie_Latn", "th": "tha_Thai",
     "id": "ind_Latn", "ar": "arb_Arab",
+    "nl": "nld_Latn", "tr": "tur_Latn", "uk": "ukr_Cyrl", "pl": "pol_Latn", "hi": "hin_Deva",
 }
 
 
@@ -40,7 +44,7 @@ class Translator(Protocol):
 
 def to_nllb_code(whisper_code: str) -> str:
     try:
-        return WHISPER_TO_NLLB[whisper_code]
+        return WHISPER_TO_NLLB[whisper_code.strip().lower()]
     except KeyError:
         raise TranslationError(f"离线翻译暂不支持语言 {whisper_code!r}") from None
 
