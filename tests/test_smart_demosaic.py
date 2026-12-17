@@ -8,6 +8,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from inkplayer.core.cancellation import TaskContext
 from inkplayer.features.demosaic import scanner, smart_runner
@@ -154,6 +155,20 @@ def test_smart_demosaic_uses_concat_filter_for_partial_segments(monkeypatch, tmp
     assert inputs[2][1:] == (17.0, 23.0)
     assert codec == "libx265"
     assert audio_src == media
+
+
+@pytest.mark.parametrize("out_name, expects_faststart", [("x.mp4", True), ("x.mov", True), ("x.mkv", False)])
+def test_faststart_flag_only_for_mp4_family_outputs(monkeypatch, tmp_path, out_name, expects_faststart):
+    # webm 等源改为输出 mkv 后，mp4 专用的 -movflags 不能再带上
+    captured = []
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: captured.append(args))
+    probe = VideoProbeInfo(duration=5.0, fps=Fraction(30), width=64, height=36, codec_name="h264", has_audio=False)
+    out_file = tmp_path / out_name
+    smart_runner._concat_filter_chunk(
+        "ffmpeg", [(tmp_path / "a.mp4", None, None)], probe, tmp_path, out_file, "libx264", [], TaskContext(),
+    )
+    assert ("-movflags" in captured[0]) is expects_faststart
+    assert captured[0][-1] == str(out_file)
 
 
 def test_smart_demosaic_batches_when_timeline_exceeds_max_inputs(monkeypatch, tmp_path):

@@ -57,6 +57,19 @@ def test_output_path_adds_suffix_in_source_dir_and_avoids_overwrite(media):
     assert second == media.parent / "video_demosaic_2.mp4"
 
 
+@pytest.mark.parametrize("source, expected", [
+    ("clip.webm", "clip_demosaic.mkv"),  # webm 只收 VP8/VP9/AV1，装不下 H.264/HEVC
+    ("clip.rmvb", "clip_demosaic.mkv"),
+    ("clip.AVI", "clip_demosaic.mkv"),
+    ("clip.ts", "clip_demosaic.mkv"),
+    ("clip.mov", "clip_demosaic.mov"),
+    ("clip.mkv", "clip_demosaic.mkv"),
+])
+def test_output_container_can_hold_reencoded_video(tmp_path, source, expected):
+    # 回归：沿用源扩展名时，webm/rmvb 要等扫描和 lada 全部跑完，在最后一步才失败
+    assert output_path_for(tmp_path / source).name == expected
+
+
 def test_success_reports_progress_and_exports_next_to_source(media):
     reports = []
     ctx = TaskContext(report_callback=lambda f, m: reports.append(f))

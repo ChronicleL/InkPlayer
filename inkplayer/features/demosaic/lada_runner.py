@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 INPUT_PLACEHOLDER = "{input}"
 OUTPUT_PLACEHOLDER = "{output}"
 DEFAULT_EXPORT_SUFFIX = "_demosaic"
+KEEP_CONTAINER_EXTS = (".mp4", ".mkv", ".mov")  # 能装 H.264/HEVC 与常见音频的容器，保留源扩展名
+FALLBACK_CONTAINER_EXT = ".mkv"
 OUTPUT_TAIL_LINES = 20
 ERROR_PREVIEW_CHARS = 800
 CANCEL_POLL_S = 0.5
@@ -142,8 +144,14 @@ def output_path_for(
     suffix: str = DEFAULT_EXPORT_SUFFIX,
     reserved: set[Path] | None = None,
 ) -> Path:
-    """在原视频所在文件夹生成带后缀的导出路径，避免覆盖已存在或排队中的目标文件。"""
-    ext = media_path.suffix or ".mp4"
+    """在原视频所在文件夹生成带后缀的导出路径，避免覆盖已存在或排队中的目标文件。
+
+    输出是 H.264/HEVC 视频 + 原样复制的音频，webm（只收 VP8/VP9/AV1）、rmvb 等容器装不下，
+    会在全部处理完后的最后一步才失败，所以这些格式统一改为 mkv。
+    """
+    ext = media_path.suffix.lower()
+    if ext not in KEEP_CONTAINER_EXTS:
+        ext = FALLBACK_CONTAINER_EXT
     taken = reserved or set()
     candidate = media_path.with_name(f"{media_path.stem}{suffix}{ext}")
     if not candidate.exists() and candidate not in taken:

@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 SMART_FULL_FALLBACK_RATIO = 0.75
 MIN_CHUNK_DURATION_S = 0.08
 MAX_CONCAT_INPUTS = 20
+MP4_FAMILY_EXTS = (".mp4", ".mov")
 MODE_SMART = "smart"
 MODE_FULL = "full"
 
@@ -143,7 +144,10 @@ def _concat_filter_chunk(
     cmd += ["-filter_complex", filter_graph, "-map", "[vout]"]
     if audio_idx is not None:
         cmd += ["-map", f"{audio_idx}:a?", "-c:a", "copy"]
-    cmd += ["-c:v", encode_codec, *encode_opts, "-pix_fmt", ref_probe.pix_fmt, "-movflags", "+faststart", str(out_file)]
+    cmd += ["-c:v", encode_codec, *encode_opts, "-pix_fmt", ref_probe.pix_fmt]
+    if out_file.suffix.lower() in MP4_FAMILY_EXTS:  # faststart 是 mp4/mov 封装专用参数
+        cmd += ["-movflags", "+faststart"]
+    cmd.append(str(out_file))
     _run_ffmpeg(cmd, ctx)
 
 
