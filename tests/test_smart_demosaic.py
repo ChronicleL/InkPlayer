@@ -143,12 +143,12 @@ def test_smart_demosaic_uses_concat_filter_for_partial_segments(monkeypatch, tmp
     monkeypatch.setattr(smart_runner, "resolve_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(smart_runner, "detect_nvidia_gpu", lambda: None)
     monkeypatch.setattr(smart_runner, "probe_video", lambda *_a: ref_probe)
-    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: None)
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx, duration_s=None: None)
     monkeypatch.setattr(smart_runner, "run_demosaic", lambda src, cmd, ctx, output_path=None: output_path)
 
     concat_calls = []
 
-    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None):
+    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None, duration_s=None):
         concat_calls.append((inputs, codec, audio_source))
         out_file.write_bytes(b"joined-mp4")
 
@@ -172,7 +172,7 @@ def test_smart_demosaic_uses_concat_filter_for_partial_segments(monkeypatch, tmp
 def test_faststart_flag_only_for_mp4_family_outputs(monkeypatch, tmp_path, out_name, expects_faststart):
     # webm 等源改为输出 mkv 后，mp4 专用的 -movflags 不能再带上
     captured = []
-    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: captured.append(args))
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx, duration_s=None: captured.append(args))
     probe = VideoProbeInfo(duration=5.0, fps=Fraction(30), width=64, height=36, codec_name="h264", has_audio=False)
     out_file = tmp_path / out_name
     smart_runner._concat_filter_chunk(
@@ -180,6 +180,68 @@ def test_faststart_flag_only_for_mp4_family_outputs(monkeypatch, tmp_path, out_n
     )
     assert ("-movflags" in captured[0]) is expects_faststart
     assert captured[0][-1] == str(out_file)
+
+
+FAKE_FFMPEG_PROGRESS = (
+    "import sys\n"
+    "for us in ('N/A', 2_000_000, 5_000_000, 9_000_000):\n"
+    "    print(f'frame=10\\nout_time_us={us}\\nspeed=1.5x\\nprogress=continue', flush=True)\n"
+    "print('progress=end', flush=True)\n"
+)
+FAKE_FFMPEG_ERROR = (
+    "import sys\n"
+    "print('out_time_us=1000000\\nprogress=continue', flush=True)\n"
+    "print('[matroska @ 0x1] Codec not supported', file=sys.stderr, flush=True)\n"
+    "sys.exit(1)\n"
+)
+
+
+def test_ffmpeg_progress_is_reported_from_encoded_time():
+    # 回归：第 3 步整片编码可能十几分钟，进度一直停在 82%
+    reports = []
+    smart_runner._run_ffmpeg([sys.executable, "-c", FAKE_FFMPEG_PROGRESS], TaskContext(
+        report_callback=lambda f, m: reports.append(f)), duration_s=10.0)
+    assert reports == pytest.approx([0.2, 0.5, 0.9])
+
+
+def test_ffmpeg_error_message_contains_the_error_not_progress_lines():
+    # 回归：只附带输出的最后 600 个字符，常常全是统计行，看不到真正的错误
+    with pytest.raises(RuntimeError) as info:
+        smart_runner._run_ffmpeg([sys.executable, "-c", FAKE_FFMPEG_ERROR], TaskContext(), duration_s=10.0)
+    message = str(info.value)
+    assert "Codec not supported" in message
+    assert "out_time_us" not in message and "progress=" not in message
+
+
+def test_every_ffmpeg_command_is_quiet_and_reports_progress(monkeypatch, tmp_path):
+    captured = []
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx, duration_s=None: captured.append(args))
+    probe = VideoProbeInfo(duration=5.0, fps=Fraction(30), width=64, height=36, codec_name="h264", has_audio=False)
+    smart_runner._concat_filter_chunk(
+        "ffmpeg", [(tmp_path / "a.mp4", None, None)], probe, tmp_path, tmp_path / "x.mp4", "libx264", [], TaskContext(),
+    )
+    flags = smart_runner.FFMPEG_QUIET_PROGRESS
+    assert captured[0][1:1 + len(flags)] == flags  # 全局选项要放在输入之前
+
+
+def test_step2_progress_is_weighted_by_segment_duration(monkeypatch, tmp_path):
+    # 3 秒和 30 秒的有码片段以前各占一半进度，进度条忽快忽慢
+    media = tmp_path / "movie.mp4"
+    media.write_bytes(b"movie")
+    probe = VideoProbeInfo(duration=100.0, fps=Fraction(30), width=64, height=36, codec_name="h264", has_audio=False)
+    segments = [MosaicSegment(10.0, 13.0), MosaicSegment(50.0, 80.0)]
+    monkeypatch.setattr(smart_runner.model_manager, "ensure_model", lambda *_a: tmp_path)
+    monkeypatch.setattr(smart_runner, "scan_mosaic_segments", lambda *_a, **_kw: (segments, probe))
+    monkeypatch.setattr(smart_runner, "resolve_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(smart_runner, "detect_nvidia_gpu", lambda: None)
+    monkeypatch.setattr(smart_runner, "probe_video", lambda *_a: probe)
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx, duration_s=None: None)
+    monkeypatch.setattr(smart_runner, "run_demosaic", lambda src, cmd, ctx, output_path=None: output_path)
+    monkeypatch.setattr(smart_runner, "_concat_filter_chunk", lambda *a, **kw: a[4].write_bytes(b"x"))
+    reports = []
+    run_smart_demosaic(media, ["lada-cli", "{input}", "{output}"], TaskContext(report_callback=lambda f, m: reports.append((f, m))))
+    second_segment_start = next(f for f, m in reports if "截取片段 2/2" in m)
+    assert second_segment_start == pytest.approx(smart_runner.STEP2_START + smart_runner.STEP2_SPAN * 3 / 33)
 
 
 def test_smart_demosaic_batches_when_timeline_exceeds_max_inputs(monkeypatch, tmp_path):
@@ -194,12 +256,12 @@ def test_smart_demosaic_batches_when_timeline_exceeds_max_inputs(monkeypatch, tm
     monkeypatch.setattr(smart_runner, "resolve_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(smart_runner, "detect_nvidia_gpu", lambda: None)
     monkeypatch.setattr(smart_runner, "probe_video", lambda *_a: ref_probe)
-    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx: None)
+    monkeypatch.setattr(smart_runner, "_run_ffmpeg", lambda args, ctx, duration_s=None: None)
     monkeypatch.setattr(smart_runner, "run_demosaic", lambda src, cmd, ctx, output_path=None: output_path)
 
     batch_sizes = []
 
-    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None):
+    def fake_concat(ffmpeg, inputs, rp, work_dir, out_file, codec, opts, ctx, *, audio_source=None, duration_s=None):
         batch_sizes.append(len(inputs))
         out_file.write_bytes(b"batch")
 
