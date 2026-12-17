@@ -271,6 +271,7 @@ class MainWindow(QMainWindow):
         self._player.pause_changed.connect(self._controls.set_paused)
         self._player.file_loaded.connect(self._rebuild_track_menus)
         self._player.end_reached.connect(self._play_next)
+        self._player.load_failed.connect(self._on_load_failed)
 
         self._controls.play_pause_clicked.connect(self._player.toggle_pause)
         self._controls.stop_clicked.connect(self._stop_playback)
@@ -403,7 +404,11 @@ class MainWindow(QMainWindow):
         self._playlist.add_paths(files)
         self.play(files[0])
 
-    def play(self, path: Path, start: float | None = None) -> None:
+    def play(self, path: Path, start: float | None = None) -> bool:
+        """返回是否开始播放。播放列表是持久化的，里面的文件可能已被移走或删除。"""
+        if not path.is_file():
+            self._show_status_message(f"文件不存在或已被移动：{path}")
+            return False
         self._video_stack.setCurrentWidget(self._player)
         self._player.play(path, start)
         self._playlist.mark_current(path)
@@ -412,6 +417,14 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{path.name} - InkPlayer")
         if self._demosaic_dialog is not None:
             self._demosaic_dialog.refresh_state()
+        return True
+
+    def _on_load_failed(self, reason: str) -> None:
+        failed = self._player.current_path
+        name = failed.name if failed else "当前文件"
+        logger.warning("文件无法播放 path=%s reason=%s", failed, reason)
+        self._show_status_message(f"无法播放「{name}」（{reason}），已跳到下一项")
+        self._play_next()  # 自动连播不因一个坏文件中断
 
     def _stop_playback(self) -> None:
         self._player.stop()
@@ -441,9 +454,9 @@ class MainWindow(QMainWindow):
 
     def _play_next(self) -> None:
         anchor = self._current_playlist_anchor()
-        nxt = self._playlist.next_after(anchor) if anchor else None
-        if nxt is not None:
-            self.play(nxt)
+        candidate = self._playlist.next_after(anchor) if anchor else None
+        while candidate is not None and not self.play(candidate):  # 跳过已不存在的文件
+            candidate = self._playlist.next_after(candidate)
 
     def _play_prev(self) -> None:
         anchor = self._current_playlist_anchor()

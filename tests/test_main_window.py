@@ -215,6 +215,55 @@ def test_leaving_fullscreen_restores_previous_window_state(maximized, playlist_v
     assert state.playlist_checked[-1] is playlist_visible
 
 
+@pytest.mark.parametrize("reason, expect_failure", [(4, True), (0, False), (2, False)])  # ERROR / EOF / ABORTED
+def test_mpv_reports_load_failure_only_for_error_end(reason, expect_failure):
+    from inkplayer.player.mpv_widget import MpvWidget
+
+    emitted = []
+    stub = SimpleNamespace(load_failed=SimpleNamespace(emit=emitted.append))
+    MpvWidget._on_end_file(stub, SimpleNamespace(data=SimpleNamespace(reason=reason, error=-13)))
+    assert bool(emitted) is expect_failure
+
+
+def test_missing_file_is_reported_instead_of_played(tmp_path):
+    started, messages = [], []
+    stub = SimpleNamespace(_player=SimpleNamespace(play=lambda p, s: started.append(p)), _show_status_message=messages.append)
+    assert MainWindow.play(stub, tmp_path / "moved_away.mp4") is False
+    assert started == [] and "moved_away.mp4" in messages[0]
+
+
+def _playlist_stub(tmp_path, existing: set[str]):
+    order = [tmp_path / n for n in ("a.mp4", "b.mp4", "c.mp4", "d.mp4")]
+    for p in order:
+        if p.name in existing:
+            p.write_bytes(b"")
+    played, messages = [], []
+    stub = SimpleNamespace(
+        _current_playlist_anchor=lambda: order[0],
+        _playlist=SimpleNamespace(next_after=lambda p: order[order.index(p) + 1] if order.index(p) + 1 < len(order) else None),
+        _player=SimpleNamespace(current_path=order[0]),
+        _show_status_message=messages.append,
+    )
+    stub.play = lambda p: (played.append(p), p.is_file())[1]
+    stub._play_next = lambda: MainWindow._play_next(stub)
+    return stub, order, played, messages
+
+
+def test_autoplay_skips_files_that_no_longer_exist(tmp_path):
+    # 回归：播放列表持久化保存，下一集被删除后自动连播就停在这里
+    stub, order, played, _ = _playlist_stub(tmp_path, existing={"a.mp4", "c.mp4", "d.mp4"})
+    MainWindow._play_next(stub)
+    assert played == [order[1], order[2]]  # b 不存在被跳过，播放 c
+
+
+def test_unplayable_file_reports_and_moves_on(tmp_path):
+    # 回归：格式不支持或文件损坏时黑屏且没有任何提示，eof-reached 也不触发，连播中断
+    stub, order, played, messages = _playlist_stub(tmp_path, existing={"a.mp4", "b.mp4"})
+    MainWindow._on_load_failed(stub, "mpv 错误码 -13")
+    assert "a.mp4" in messages[0]
+    assert played == [order[1]]
+
+
 def test_subtitles_attached_when_still_playing_same_video(tmp_path):
     a = tmp_path / "a.mp4"
     stub = _wire(_window_stub(current=a))

@@ -21,6 +21,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MPV_DIR = PROJECT_ROOT / "third_party" / "mpv"
 MPV_DIR_ENV = "INKPLAYER_MPV_DIR"
 MIN_WIDTH, MIN_HEIGHT = 320, 180
+# libmpv 的 MPV_END_FILE_REASON_ERROR（python-mpv 1.0.8 中为 MpvEventEndFile.ERROR）
+END_FILE_REASON_ERROR = 4
 
 
 def _read_user_env(name: str) -> str:
@@ -68,6 +70,7 @@ class MpvWidget(QWidget):
     pause_changed = Signal(bool)
     file_loaded = Signal()
     end_reached = Signal()
+    load_failed = Signal(str)  # 文件打不开或无法解码；参数是给用户看的原因
 
     def __init__(self, parent: QWidget | None = None, **mpv_options: Any) -> None:
         super().__init__(parent)
@@ -104,6 +107,13 @@ class MpvWidget(QWidget):
         self._mpv.observe_property("pause", forward(self.pause_changed, bool))
         self._mpv.observe_property("eof-reached", lambda _n, v: v and self.end_reached.emit())
         self._mpv.event_callback("file-loaded")(self._on_file_loaded)
+        self._mpv.event_callback("end-file")(self._on_end_file)
+
+    def _on_end_file(self, event: Any) -> None:
+        # event.data 指向 mpv 的内存，只在回调期间有效，必须当场读出
+        data = event.data
+        if data is not None and data.reason == END_FILE_REASON_ERROR:
+            self.load_failed.emit(f"mpv 错误码 {data.error}")
 
     def _on_file_loaded(self, _event: Any) -> None:
         self.pause_changed.emit(bool(self._mpv.pause))
