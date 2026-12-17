@@ -521,7 +521,7 @@ class MainWindow(QMainWindow):
             return
         self._beauty.enable(self._config.beauty)
         self._sync_face_shaping(self._config.beauty)
-        if self._pipeline.face_shaping:
+        if self._person_pipeline_active():
             self._beauty.update(self._config.beauty, person_pipeline_active=True)
 
     def _open_beauty_panel(self) -> None:
@@ -546,10 +546,15 @@ class MainWindow(QMainWindow):
         if not self._beauty.enabled:
             self._sync_beauty_controls(True)
             self._sync_face_shaping(params)
-            self._beauty.enable(params, person_pipeline_active=self._pipeline.face_shaping)
+            self._beauty.enable(params, person_pipeline_active=self._person_pipeline_active())
         else:
             self._sync_face_shaping(params)
-            self._beauty.update(params, person_pipeline_active=self._pipeline.face_shaping)
+            self._beauty.update(params, person_pipeline_active=self._person_pipeline_active())
+
+    def _person_pipeline_active(self) -> bool:
+        """人物管线已挂上且分割模型已加载时，着色器才能把美白提亮交给它（只提亮人物）。
+        分割模型还没就绪时由着色器继续全画面美白，避免只有脸变亮、脖子和手臂不亮。"""
+        return self._pipeline.face_shaping and self._pipeline.segmenter_ready
 
     def _sync_face_shaping(self, params: BeautyConfig) -> None:
         need_pipe = self._beauty.enabled and needs_face_pipeline(params)
@@ -558,17 +563,17 @@ class MainWindow(QMainWindow):
             return
         model_file = model_manager.models_dir() / "face-landmarker" / model_manager.FACE_LANDMARKER_FILENAME
         seg_file = model_manager.models_dir() / "face-landmarker" / model_manager.SELFIE_SEGMENTER_FILENAME
-        models_ready = (
-            model_file.is_file() and model_file.stat().st_size > 0
-            and (not params.person_only or (seg_file.is_file() and seg_file.stat().st_size > 0))
-        )
-        if models_ready:
+        face_ready = model_file.is_file() and model_file.stat().st_size > 0
+        seg_ready = seg_file.is_file() and seg_file.stat().st_size > 0
+        if face_ready:
+            # 人脸模型就绪就先挂上，妆容和五官先生效；分割模型之后到位时会触发重建
             try:
-                self._pipeline.set_face_shaping(True, model_file, warp_params_path())
+                self._pipeline.set_face_shaping(True, model_file, warp_params_path(), segmenter_ready=seg_ready)
             except Exception as exc:
                 logger.exception("开启人物美颜与微调失败")
                 QMessageBox.warning(self, "轻美颜", f"开启人物美颜与微调失败：{exc}")
-            return
+            if seg_ready or not params.person_only:
+                return
         if self._current_task is None:
             self._run_task(
                 "准备人脸与人物分割模型",
@@ -580,14 +585,10 @@ class MainWindow(QMainWindow):
                 self._on_face_model_ready,
             )
 
-    def _on_face_model_ready(self, model_path: Path) -> None:
+    def _on_face_model_ready(self, _model_path: Path) -> None:
         if self._beauty.enabled and needs_face_pipeline(self._config.beauty):
-            try:
-                self._pipeline.set_face_shaping(True, model_path, warp_params_path())
-                self._beauty.update(self._config.beauty, person_pipeline_active=self._pipeline.face_shaping)
-            except Exception as exc:
-                logger.exception("开启人物美颜与微调失败")
-                QMessageBox.warning(self, "轻美颜", f"开启人物美颜与微调失败：{exc}")
+            self._sync_face_shaping(self._config.beauty)  # 重新检查两个模型，分割模型到位会触发重建
+            self._beauty.update(self._config.beauty, person_pipeline_active=self._person_pipeline_active())
 
     def _toggle_interpolation(self, checked: bool) -> None:
         if not checked:

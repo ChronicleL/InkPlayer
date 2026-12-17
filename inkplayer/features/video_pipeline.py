@@ -70,17 +70,26 @@ class VideoPipelineController:
         self.face_shaping = False
         self.face_model_path: Path | None = None
         self.warp_params_path: Path | None = None
+        self.segmenter_ready = False
         self.interp_enabled = False
         self.interp_backend: str | None = None
         self._interp_multiplier = 2
 
-    def set_face_shaping(self, enabled: bool, model_path: Path | None, params_path: Path | None) -> None:
-        if enabled == self.face_shaping and model_path == self.face_model_path and params_path == self.warp_params_path:
+    def set_face_shaping(
+        self, enabled: bool, model_path: Path | None, params_path: Path | None, segmenter_ready: bool = False,
+    ) -> None:
+        """segmenter_ready：人物分割模型文件是否已就绪。处理器只在启动时加载分割模型，
+        所以它从无到有时必须重建滤镜，否则「仅美颜人物」只能用脸部轮廓当遮罩。"""
+        segmenter_ready = segmenter_ready and enabled
+        if (enabled, model_path, params_path, segmenter_ready) == (
+            self.face_shaping, self.face_model_path, self.warp_params_path, self.segmenter_ready,
+        ):
             return
         before = self._snapshot()
         self.face_shaping = enabled
         self.face_model_path = model_path
         self.warp_params_path = params_path
+        self.segmenter_ready = segmenter_ready
         self._apply(before)
 
     def enable_interpolation(self, cfg: InterpolationConfig, has_nvidia: bool) -> str:
@@ -101,7 +110,7 @@ class VideoPipelineController:
         self._apply(before)
 
     def _snapshot(self) -> tuple:
-        return (self.face_shaping, self.face_model_path, self.warp_params_path,
+        return (self.face_shaping, self.face_model_path, self.warp_params_path, self.segmenter_ready,
                 self.interp_enabled, self.interp_backend, self._interp_multiplier)
 
     def _apply(self, before: tuple) -> None:
@@ -110,7 +119,7 @@ class VideoPipelineController:
         try:
             self._sync()
         except Exception:
-            (self.face_shaping, self.face_model_path, self.warp_params_path,
+            (self.face_shaping, self.face_model_path, self.warp_params_path, self.segmenter_ready,
              self.interp_enabled, self.interp_backend, self._interp_multiplier) = before
             try:
                 self._sync()
