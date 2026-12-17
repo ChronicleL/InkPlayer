@@ -94,6 +94,14 @@ def test_failure_raises_with_tool_output_and_leaves_no_partial(media):
     assert not (media.parent / "video_demosaic.mp4").exists()
 
 
+def test_lada_exiting_without_output_gives_readable_error(media):
+    # 回归：退出码为 0 但没写文件时，只报 [WinError 2] ... .partial.mp4，用户看不懂
+    no_output = "print('nothing to do', flush=True)"
+    with pytest.raises(RuntimeError, match="没有生成输出文件") as info:
+        run_demosaic(media, _template(no_output), TaskContext())
+    assert "nothing to do" in str(info.value)
+
+
 def test_missing_executable_gives_actionable_error(media):
     with pytest.raises(RuntimeError, match="lada"):
         run_demosaic(media, ["definitely-not-a-real-exe-xyz", "{input}", "{output}"], TaskContext())

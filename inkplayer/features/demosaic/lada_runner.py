@@ -209,5 +209,11 @@ def run_demosaic(
     if return_code != 0:
         partial.unlink(missing_ok=True)
         raise RuntimeError(f"去马赛克失败（退出码 {return_code}）:\n{''.join(tail)[-ERROR_PREVIEW_CHARS:]}")
+    if not partial.is_file() or partial.stat().st_size == 0:  # 否则下面 replace 只会报看不懂的 WinError 2
+        partial.unlink(missing_ok=True)
+        raise RuntimeError(
+            "lada 已正常结束，但没有生成输出文件（可能是命令参数不对）。lada 的输出：\n"
+            + "".join(tail)[-ERROR_PREVIEW_CHARS:]
+        )
     partial.replace(output)
     return output

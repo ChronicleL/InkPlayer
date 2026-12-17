@@ -168,8 +168,8 @@ def scan_mosaic_segments(
 
     ctx.report(0.0, "准备检测模型...")
     probe = probe_video(media_path)
-    if probe.duration <= 0:
-        return [], probe
+    if probe.duration <= 0:  # 以前直接当作"没有马赛克"跳过，用户会误以为片子是干净的
+        raise RuntimeError("读不到视频时长（常见于直播录制或缺少元数据的文件），无法智能分段；请改用「全片扫描去码」")
 
     sess = create_detector_session(model_file)
     input_name = sess.get_inputs()[0].name

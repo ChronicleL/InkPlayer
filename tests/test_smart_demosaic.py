@@ -80,6 +80,17 @@ def test_scan_times_are_relative_to_file_start_for_m2ts(monkeypatch, tmp_path):
     assert segments == [MosaicSegment(0.0, float(duration))]
 
 
+def test_unknown_duration_is_an_error_not_reported_as_clean(monkeypatch, tmp_path):
+    # 回归：读不到时长时直接返回空区间，队列显示"未检测到马赛克"，用户以为片子是干净的
+    monkeypatch.setitem(sys.modules, "av", types.ModuleType("av"))
+    monkeypatch.setattr(scanner, "probe_video", lambda p: VideoProbeInfo(
+        duration=0.0, fps=Fraction(30), width=64, height=36, codec_name="h264", has_audio=False,
+    ))
+    (tmp_path / scanner.DETECTOR_FILENAME).write_bytes(b"")
+    with pytest.raises(RuntimeError, match="全片扫描去码"):
+        scanner.scan_mosaic_segments(tmp_path / "live.flv", tmp_path, TaskContext())
+
+
 def test_prepare_yolo_batch_letterbox_shape_and_dtype():
     img = np.zeros((1080, 1920, 3), dtype=np.uint8)
     tensor = prepare_yolo_batch([img, img], input_size=480)
