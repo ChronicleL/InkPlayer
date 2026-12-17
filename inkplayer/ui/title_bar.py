@@ -78,6 +78,10 @@ class TitleBar(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             win = self.window()
             if win and not win.isMaximized() and not win.isFullScreen():
+                handle = win.windowHandle()
+                if handle is not None and handle.startSystemMove():
+                    event.accept()  # 交给系统移动：支持贴边分屏，跨不同 DPI 的显示器也不跳位
+                    return
                 self._drag_offset = event.globalPosition().toPoint() - win.frameGeometry().topLeft()
                 event.accept()
                 return

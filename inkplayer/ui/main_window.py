@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QPoint, QRect, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence, QMouseEvent
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar,
@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         self._controls.set_paused(True)
         self._restore_playlist()
         self._apply_theme(config.theme)
+        self._apply_resize_border()
 
     # ---------- 布局与主题 ----------
     def _apply_theme(self, theme: str) -> None:
@@ -313,6 +314,20 @@ class MainWindow(QMainWindow):
         else:
             self.showMaximized()
 
+    def _apply_resize_border(self) -> None:
+        """窗口模式下四周留出 RESIZE_MARGIN 宽、只属于主窗口自身的一圈，用于拖拽缩放。
+
+        不留的话四条边都被子控件盖住（标题栏、水印 / mpv 原生视频窗口、播放列表、控制栏），
+        主窗口收不到边缘的鼠标事件，左边缘点击还会落到水印上打开文件对话框。最大化和全屏时不留。
+        """
+        margin = 0 if (self.isMaximized() or self.isFullScreen()) else RESIZE_MARGIN
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._apply_resize_border()
+        super().changeEvent(event)
+
     def _hit_edges(self, pos: QPoint) -> Qt.Edge:
         edges = Qt.Edge(0)
         if self.isMaximized() or self.isFullScreen():
@@ -330,7 +345,10 @@ class MainWindow(QMainWindow):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             edges = self._hit_edges(event.position().toPoint())
-            if edges:
+            if edges and self.windowHandle() is not None and self.windowHandle().startSystemResize(edges):
+                event.accept()  # 交给系统缩放：支持 Windows 贴边，跨不同 DPI 的显示器也不跳位
+                return
+            if edges:  # 平台不支持系统缩放时手动处理
                 self._resize_edges = edges
                 self._resize_origin = event.globalPosition().toPoint()
                 self._resize_geom = self.geometry()
