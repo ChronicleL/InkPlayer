@@ -155,6 +155,32 @@ def test_seeking_resets_tracking_instead_of_blending_old_position(monkeypatch):
     assert last_faces[0][face_warp.NOSE_CENTER_PT, 0] == 400
 
 
+def test_overflow_limit_keeps_hue_and_leaves_in_range_pixels_alone():
+    base = np.array([[161, 140, 125], [120, 95, 80]], dtype=np.float32) / 255
+    adjusted = np.array([[1.10, 0.94, 1.08], [0.60, 0.50, 0.45]], dtype=np.float32)
+    out = face_warp.limit_overflow_keep_hue(base, adjusted)
+    assert np.allclose(out[1], adjusted[1])  # 没溢出：原样保留（预设效果不变）
+    assert out[0].max() == pytest.approx(1.0) and out[0].min() >= 0
+    delta_in, delta_out = adjusted[0] - base[0], out[0] - base[0]
+    assert np.allclose(delta_out / delta_in, delta_out[0] / delta_in[0])  # 各通道同比例缩小，色相不偏
+
+
+def test_max_brightening_does_not_flatten_skin_to_white():
+    # 回归：提亮类参数全部拉满时皮肤顶成 (255,255,255) 或偏品红 (255,240,255)
+    pytest.importorskip("cv2")
+    img = np.zeros((120, 160, 3), dtype=np.uint8)
+    img[:, :] = [199, 178, 163]
+    pmask = np.ones((60, 80), dtype=np.float32)
+    pts = np.zeros((478, 2), dtype=np.float32)
+    pts[:] = [80.0, 60.0]
+    pts[33], pts[263] = [65.0, 50.0], [95.0, 50.0]
+    maxed = {"person_only": True, "whiten": 1.0, "cool_white": 1.0, "highlight": 1.0, "rosy": 1.0, "contrast": 1.0}
+    out = apply_person_beauty_and_makeup(img, [pts], pmask, maxed)
+    center = out[40:80, 60:100].reshape(-1, 3).mean(axis=0)
+    assert center.min() < 245  # 不是一片纯白
+    assert center[0] > center[1] and center[0] >= center[2]  # 仍是暖肤色，没有翻成品红
+
+
 def test_warp_frame_with_landmarks_modifies_face_pixels_gently():
     img = np.zeros((240, 320, 3), dtype=np.uint8)
     img[::16, :] = 255

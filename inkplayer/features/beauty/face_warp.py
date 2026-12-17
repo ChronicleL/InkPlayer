@@ -59,6 +59,19 @@ FACE_MATCH_MAX_EYE_SPANS = 1.0  # 两次检测之间鼻尖移动超过一个眼�
 LEFT_EYE_OUTER_PT, RIGHT_EYE_OUTER_PT = 33, 263
 
 
+def limit_overflow_keep_hue(base: np.ndarray, adjusted: np.ndarray) -> np.ndarray:
+    """提亮后某个通道超过 1 时，按同一比例缩小这个像素的整体增量，让最亮的通道刚好到 1。
+
+    逐通道截断会让 R、B 先顶满而 G 没到，皮肤偏成品红；全部顶满则变成没有纹理的纯白。
+    没有溢出的像素原样返回，所以预设附近的效果不变。
+    """
+    delta = adjusted - base
+    with np.errstate(divide="ignore", invalid="ignore"):
+        room = np.where(delta > 0, (1.0 - base) / delta, np.inf)
+    scale = np.clip(np.min(room, axis=-1, keepdims=True), 0.0, 1.0)
+    return base + delta * scale
+
+
 def smooth_faces(
     previous: list[np.ndarray], detected: list[np.ndarray], missed: int,
 ) -> tuple[list[np.ndarray], int]:
@@ -307,6 +320,8 @@ def apply_person_beauty_and_makeup(
             c = 1.0 + contrast * 0.45
             contrasted = (res_s - 0.47) * c + 0.47
             res_s = res_s * (1.0 - skin * 0.80) + contrasted * (skin * 0.80)
+
+        res_s = limit_overflow_keep_hue(base_s, res_s)
 
     eye_inside = np.zeros((mh, mw), dtype=np.float32)
     max_eye_span = 0.0
