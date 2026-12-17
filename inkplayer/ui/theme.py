@@ -7,6 +7,7 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 THEMES = ("dark", "light")
+ICON_DEVICE_RATIOS = (1.0, 1.25, 1.5, 2.0, 3.0)  # Windows 常见的显示缩放比例
 
 PALETTES: dict[str, dict[str, str]] = {
     "dark": {
@@ -78,16 +79,27 @@ _SVG_PATHS: dict[str, str] = {
 }
 
 
-def svg_icon(name: str, color: str, size: int = 18) -> QIcon:
-    body = _SVG_PATHS.get(name, "")
-    xml = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body.format(c=color)}</svg>'
-    renderer = QSvgRenderer(QByteArray(xml.encode("utf-8")))
-    pixmap = QPixmap(size, size)
+def _render_svg(renderer: QSvgRenderer, pixels: int) -> QPixmap:
+    pixmap = QPixmap(pixels, pixels)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     renderer.render(painter)
     painter.end()
-    return QIcon(pixmap)
+    return pixmap
+
+
+def svg_icon(name: str, color: str, size: int = 18) -> QIcon:
+    """按常见的屏幕缩放比例各渲染一张，Qt 按当前屏幕挑最合适的；
+    只渲染逻辑尺寸的话，150% / 200% 缩放下图标会被放大而发虚。"""
+    body = _SVG_PATHS.get(name, "")
+    xml = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body.format(c=color)}</svg>'
+    renderer = QSvgRenderer(QByteArray(xml.encode("utf-8")))
+    icon = QIcon()
+    for ratio in ICON_DEVICE_RATIOS:
+        pixmap = _render_svg(renderer, round(size * ratio))
+        pixmap.setDevicePixelRatio(ratio)
+        icon.addPixmap(pixmap)
+    return icon
 
 
 def palette_for(theme: str) -> dict[str, str]:
