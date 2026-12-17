@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         self._position = 0.0
         self._tasks = TaskManager(self)
         self._current_task: TaskHandle | None = None
+        self._face_models_pending = False  # 人物美颜模型因有其他后台任务而推迟下载
         self._demosaic_queue = DemosaicQueue(
             self,
             scan_interval_getter=lambda: self._config.demosaic.scan_interval_s,
@@ -594,6 +595,15 @@ class MainWindow(QMainWindow):
                 )[-1],
                 self._on_face_model_ready,
             )
+        elif not self._face_models_pending:
+            # 同一时间只能跑一个后台任务；记下来，等当前任务结束后补做，而不是静默跳过
+            self._face_models_pending = True
+            self._show_status_message(f"「{self._current_task.name}」完成后会自动下载人物美颜模型")
+
+    def _retry_pending_face_models(self) -> None:
+        self._face_models_pending = False
+        if self._beauty.enabled:
+            self._sync_face_shaping(self._config.beauty)
 
     def _detach_face_pipeline_if_unused(self) -> None:
         if self._beauty.enabled and needs_face_pipeline(self._config.beauty):
@@ -726,6 +736,9 @@ class MainWindow(QMainWindow):
         self._task_progress.setVisible(False)
         self._task_cancel.setVisible(False)
         self._show_status_message(message)
+        if self._face_models_pending:
+            # 放到下一轮事件循环：此刻任务的完成回调还没执行
+            QTimer.singleShot(0, self._retry_pending_face_models)
 
     def _cancel_current_task(self) -> None:
         if self._current_task is not None:

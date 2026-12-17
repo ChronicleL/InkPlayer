@@ -139,6 +139,42 @@ def test_dragging_slider_across_zero_does_not_rebuild_pipeline(tmp_path, monkeyp
     assert stub._pipeline.face_shaping is False
 
 
+def test_face_model_download_deferred_until_running_task_ends(tmp_path, monkeypatch):
+    # 回归：字幕识别进行中开美颜，模型下载被静默跳过，任务结束后也不补做，妆容和五官一直不生效
+    from inkplayer.core import model_manager
+    from inkplayer.core.config import BeautyConfig
+    from inkplayer.features.video_pipeline import VideoPipelineController
+    from inkplayer.ui import main_window as main_window_module
+
+    monkeypatch.setattr(model_manager, "models_dir", lambda: tmp_path / "models")  # 模型都还没下载
+    monkeypatch.setattr(main_window_module, "QTimer", SimpleNamespace(singleShot=lambda ms, fn: fn()))
+    params = BeautyConfig(person_only=True, blush=0.3)
+    downloads, messages = [], []
+    hidden = SimpleNamespace(setVisible=lambda visible: None, clear=lambda: None)
+    stub = SimpleNamespace(
+        _beauty=SimpleNamespace(enabled=True),
+        _pipeline=VideoPipelineController(RecordingPlayer()),
+        _current_task=SimpleNamespace(name="字幕生成"),
+        _face_models_pending=False,
+        _run_task=lambda name, fn, on_done: downloads.append(name),
+        _on_face_model_ready=lambda path: None,
+        _face_detach_timer=FakeTimer(),
+        _show_status_message=messages.append,
+        _config=SimpleNamespace(beauty=params),
+        _task_label=hidden, _task_progress=hidden, _task_cancel=hidden,
+    )
+    stub._sync_face_shaping = lambda p: MainWindow._sync_face_shaping(stub, p)
+    stub._retry_pending_face_models = lambda: MainWindow._retry_pending_face_models(stub)
+
+    MainWindow._sync_face_shaping(stub, params)
+    assert downloads == [] and stub._face_models_pending
+    assert "字幕生成" in messages[-1]
+
+    MainWindow._end_task(stub, "字幕生成完成")
+    assert downloads == ["准备人脸与人物分割模型"]
+    assert stub._face_models_pending is False
+
+
 def test_subtitles_attached_when_still_playing_same_video(tmp_path):
     a = tmp_path / "a.mp4"
     stub = _wire(_window_stub(current=a))
