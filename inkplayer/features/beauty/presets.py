@@ -166,7 +166,8 @@ SHAPE_FIELDS: tuple[tuple[str, str, str], ...] = (
 )
 
 _WARP_FIELDS = ("slim_face", "big_eyes", "chin_v", "slim_nose")
-_PERSON_EFFECT_FIELDS = ("whiten", "cool_white", "rosy", "highlight", "contrast", "blush", "lip_tint", "eye_makeup")
+_MAKEUP_FIELDS = ("blush", "lip_tint", "eye_makeup")
+_PERSON_EFFECT_FIELDS = ("whiten", "cool_white", "rosy", "highlight", "contrast") + _MAKEUP_FIELDS
 
 
 def has_face_shaping(params: BeautyConfig) -> bool:
@@ -174,9 +175,8 @@ def has_face_shaping(params: BeautyConfig) -> bool:
 
 
 def needs_face_pipeline(params: BeautyConfig) -> bool:
-    """五官塑形，或启用「仅美颜人物」且有提亮/轻妆容参数时，均需加载人脸/前景管道。"""
-    if has_face_shaping(params):
+    """五官微调和轻妆容都要靠人脸关键点定位，任何时候都需要人物管线；
+    「仅美颜人物」开启且有提亮参数时，还要用管线里的人物分割把提亮限制在人物身上。"""
+    if has_face_shaping(params) or any(getattr(params, field) > 0.0 for field in _MAKEUP_FIELDS):
         return True
-    if params.person_only and any(getattr(params, field) > 0.0 for field in _PERSON_EFFECT_FIELDS):
-        return True
-    return False
+    return params.person_only and any(getattr(params, field) > 0.0 for field in _PERSON_EFFECT_FIELDS)

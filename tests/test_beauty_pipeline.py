@@ -70,6 +70,24 @@ def test_video_pipeline_coordinates_face_shaping_and_interpolation(tmp_path, mon
     assert player.props["hwdec"] == ["auto-safe"]
 
 
+def test_makeup_still_applies_after_turning_off_person_only():
+    # 回归：关掉「仅美颜人物」后只调妆容，管线不挂载，腮红/唇釉/眼妆滑杆没有任何效果
+    for field in ("blush", "lip_tint", "eye_makeup"):
+        params = BeautyConfig(**{**_all_zero(), field: 0.3, "person_only": False})
+        assert needs_face_pipeline(params) is True, field
+
+
+def test_whitening_without_person_only_stays_on_gpu():
+    # 不分割人物时，美白等提亮由 GPU 着色器全画面处理，不应为此额外启动逐帧 CPU 管线
+    params = BeautyConfig(**{**_all_zero(), "whiten": 0.4, "highlight": 0.2, "person_only": False})
+    assert needs_face_pipeline(params) is False
+    assert "beauty_whiten=0.400" in shader_opts(params, person_pipeline_active=False)
+
+
+def _all_zero() -> dict:
+    return {name: 0.0 for name, value in vars(BeautyConfig()).items() if isinstance(value, float)}
+
+
 def test_warp_frame_with_landmarks_modifies_face_pixels_gently():
     img = np.zeros((240, 320, 3), dtype=np.uint8)
     img[::16, :] = 255
