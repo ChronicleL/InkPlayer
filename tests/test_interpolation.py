@@ -187,6 +187,46 @@ def test_enable_switches_to_copy_back_and_disable_restores_hwdec(pipeline):
     assert player.commands[-1] == ("vf", "remove", PIPE_LABEL)
 
 
+class FailingPlayer(FakePlayer):
+    """模拟 mpv 挂载滤镜失败（如没装 VapourSynth）。只对写着指定内容的脚本失败。"""
+
+    def __init__(self, script_path: Path, fail_if_script_contains: str):
+        super().__init__()
+        self._script_path = script_path
+        self._marker = fail_if_script_contains
+
+    def command(self, *args):
+        if args[:2] == ("vf", "add") and self._marker in self._script_path.read_text(encoding="utf-8"):
+            raise RuntimeError("vf add failed")
+        super().command(*args)
+
+
+def test_failed_enable_rolls_back_state_and_hwdec(tmp_path, monkeypatch):
+    # 回归：失败后界面显示已关闭，控制器却仍标记插帧开启，hwdec 停在 copy-back 且不再恢复
+    monkeypatch.setattr(video_pipeline, "cache_dir", lambda: tmp_path)
+    player = FailingPlayer(tmp_path / "pipeline.vpy", 'BACKEND = "mvtools"')
+    ctrl = VideoPipelineController(player)
+    with pytest.raises(RuntimeError):
+        ctrl.enable_interpolation(InterpolationConfig(backend="mvtools"), has_nvidia=False)
+    assert ctrl.interp_enabled is False
+    assert player.props["hwdec"] == "nvdec"
+    assert not any(c[:2] == ("vf", "add") for c in player.commands)
+
+
+def test_failed_interpolation_keeps_face_pipeline_running(tmp_path, monkeypatch):
+    # 人物美颜已开着时插帧失败，必须把美颜管线恢复回去，而不是两个都没了
+    monkeypatch.setattr(video_pipeline, "cache_dir", lambda: tmp_path)
+    player = FailingPlayer(tmp_path / "pipeline.vpy", 'BACKEND = "mvtools"')
+    ctrl = VideoPipelineController(player)
+    ctrl.set_face_shaping(True, tmp_path / "face.task", tmp_path / "warp.json")
+    with pytest.raises(RuntimeError):
+        ctrl.enable_interpolation(InterpolationConfig(backend="mvtools"), has_nvidia=False)
+    assert ctrl.face_shaping is True and ctrl.interp_enabled is False
+    assert player.commands[-1][:2] == ("vf", "add")
+    assert "FACE_SHAPING = True" in (tmp_path / "pipeline.vpy").read_text(encoding="utf-8")
+    assert player.props["hwdec"] == "auto-copy-safe"
+
+
 def test_re_enable_does_not_lose_original_hwdec(pipeline):
     player, ctrl, _ = pipeline
     ctrl.enable_interpolation(InterpolationConfig(backend="mvtools"), has_nvidia=False)

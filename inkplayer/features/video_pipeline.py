@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from string import Template
 from typing import Any, Protocol
@@ -16,6 +17,8 @@ from inkplayer.features.interpolation.controller import (
     mpv_quote,
     resolve_backend,
 )
+
+logger = logging.getLogger(__name__)
 
 PIPE_LABEL = "@inkpipe"
 TEMPLATE_PATH = Path(__file__).with_name("pipeline.vpy")
@@ -74,25 +77,46 @@ class VideoPipelineController:
     def set_face_shaping(self, enabled: bool, model_path: Path | None, params_path: Path | None) -> None:
         if enabled == self.face_shaping and model_path == self.face_model_path and params_path == self.warp_params_path:
             return
+        before = self._snapshot()
         self.face_shaping = enabled
         self.face_model_path = model_path
         self.warp_params_path = params_path
-        self._sync()
+        self._apply(before)
 
     def enable_interpolation(self, cfg: InterpolationConfig, has_nvidia: bool) -> str:
         backend = resolve_backend(cfg.backend, has_nvidia)
+        before = self._snapshot()
         self.interp_enabled = True
         self.interp_backend = backend
         self._interp_multiplier = cfg.multiplier
-        self._sync()
+        self._apply(before)
         return backend
 
     def disable_interpolation(self) -> None:
         if not self.interp_enabled:
             return
+        before = self._snapshot()
         self.interp_enabled = False
         self.interp_backend = None
-        self._sync()
+        self._apply(before)
+
+    def _snapshot(self) -> tuple:
+        return (self.face_shaping, self.face_model_path, self.warp_params_path,
+                self.interp_enabled, self.interp_backend, self._interp_multiplier)
+
+    def _apply(self, before: tuple) -> None:
+        """按新状态重挂滤镜；失败时（如没装 VapourSynth）恢复原状态，避免界面显示已关闭、
+        内部却仍标记为开启，hwdec 也停留在 copy-back 模式。"""
+        try:
+            self._sync()
+        except Exception:
+            (self.face_shaping, self.face_model_path, self.warp_params_path,
+             self.interp_enabled, self.interp_backend, self._interp_multiplier) = before
+            try:
+                self._sync()
+            except Exception:
+                logger.exception("恢复视频管线原状态失败")
+            raise
 
     def _sync(self) -> None:
         need_pipe = self.face_shaping or self.interp_enabled
