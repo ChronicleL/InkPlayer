@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
+from string import Template
 from typing import Any, Protocol
 
 from inkplayer.core.config import InterpolationConfig, cache_dir
 from inkplayer.features.interpolation.controller import (
+    BACKENDS,
     BUFFERED_FRAMES,
     COPY_BACK_HWDEC,
     MAX_MULTIPLIER,
     MIN_MULTIPLIER,
     mpv_quote,
-    render_script,
     resolve_backend,
 )
 
 PIPE_LABEL = "@inkpipe"
+TEMPLATE_PATH = Path(__file__).with_name("pipeline.vpy")
+NO_INTERPOLATION = "none"
 
 
 class MpvPlayer(Protocol):
@@ -33,110 +36,25 @@ def build_pipeline_script(
     interp_backend: str | None,
     interp_multiplier: int,
 ) -> str:
-    """生成 VapourSynth 管线脚本，支持单独五官塑形、单独插帧或两者串联。"""
+    """填充 pipeline.vpy 模板，支持单独五官塑形、单独插帧或两者串联。"""
     if not face_shaping and interp_backend is None:
         raise ValueError("五官塑形与插帧不能同时为空")
-
-    if not face_shaping and interp_backend is not None:
-        return render_script(interp_backend, interp_multiplier)
-
-    if face_model_path is None or warp_params_path is None:
+    if face_shaping and (face_model_path is None or warp_params_path is None):
         raise ValueError("开启五官塑形必须提供模型路径与参数路径")
-    if interp_backend is not None and not (MIN_MULTIPLIER <= interp_multiplier <= MAX_MULTIPLIER):
-        raise ValueError(f"插帧倍数应在 {MIN_MULTIPLIER}-{MAX_MULTIPLIER} 之间，实际 {interp_multiplier}")
+    if interp_backend is not None:
+        if interp_backend not in BACKENDS:
+            raise ValueError(f"未知插帧后端 {interp_backend!r}")
+        if not MIN_MULTIPLIER <= interp_multiplier <= MAX_MULTIPLIER:
+            raise ValueError(f"插帧倍数应在 {MIN_MULTIPLIER}-{MAX_MULTIPLIER} 之间，实际 {interp_multiplier}")
 
-    lines = [
-        "import os",
-        "import sys",
-        "from fractions import Fraction",
-        "from pathlib import Path",
-        "import numpy as np",
-        "import vapoursynth as vs",
-        "from vapoursynth import core",
-        "from inkplayer.features.beauty.face_warp import FaceBeautyProcessor",
-        "",
-        "FALLBACK_FPS = 24000 / 1001",
-        "FPS_MAX_DENOMINATOR = 1001",
-        "src_fps = container_fps if container_fps > 0 else FALLBACK_FPS",
-        "in_fps = Fraction(src_fps).limit_denominator(FPS_MAX_DENOMINATOR)",
-        "clip = core.std.AssumeFPS(video_in, fpsnum=in_fps.numerator, fpsden=in_fps.denominator)",
-        "",
-        f"_proc = FaceBeautyProcessor(Path({str(face_model_path)!r}), Path({str(warp_params_path)!r}))",
-    ]
-    lines.extend(
-        [
-            "",
-            "def _warp_frame(n, f):",
-            "    rgb = np.dstack([np.asarray(f[p]) for p in range(3)])",
-            "    out = _proc.process(rgb)",
-            "    if out is rgb:",
-            "        return f",
-            "    fout = f.copy()",
-            "    for p in range(3):",
-            "        np.copyto(np.asarray(fout[p]), out[:, :, p])",
-            "    return fout",
-            "",
-            'rgb24 = core.resize.Bicubic(clip, format=vs.RGB24, matrix_in_s="709")',
-            "rgb24 = core.std.ModifyFrame(rgb24, rgb24, _warp_frame)",
-        ]
+    template = Template(TEMPLATE_PATH.read_text(encoding="utf-8"))
+    return template.substitute(
+        face_shaping=bool(face_shaping),
+        face_model_path=repr(str(face_model_path)) if face_shaping else None,
+        warp_params_path=repr(str(warp_params_path)) if face_shaping else None,
+        backend=interp_backend or NO_INTERPOLATION,
+        multiplier=int(interp_multiplier),
     )
-
-    if interp_backend is None:
-        lines.extend(
-            [
-                'clip = core.resize.Bicubic(rgb24, format=vs.YUV420P8, matrix_s="709")',
-                "clip = core.std.AssumeFPS(clip, fpsnum=in_fps.numerator, fpsden=in_fps.denominator)",
-                "clip.set_output()",
-            ]
-        )
-        return "\n".join(lines) + "\n"
-
-    lines.append(
-        f"out_fps = Fraction(src_fps * {interp_multiplier}).limit_denominator(FPS_MAX_DENOMINATOR)"
-    )
-    if interp_backend == "mvtools":
-        lines.extend(
-            [
-                'clip = core.resize.Bicubic(rgb24, format=vs.YUV420P8, matrix_s="709")',
-                "sup = core.mv.Super(clip, pel=2)",
-                "backward = core.mv.Analyse(sup, isb=True)",
-                "forward = core.mv.Analyse(sup, isb=False)",
-                "clip = core.mv.FlowFPS(clip, sup, backward, forward, num=out_fps.numerator, den=out_fps.denominator)",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                'vsmlrt_dir = os.environ.get("INKPLAYER_VSMLRT_DIR")',
-                "if vsmlrt_dir and os.path.isdir(vsmlrt_dir):",
-                "    if vsmlrt_dir not in sys.path:",
-                "        sys.path.insert(0, vsmlrt_dir)",
-                f"    plugin_name = {'vstrt.dll'!r} if {interp_backend!r} == 'trt' else {'vsort.dll'!r}",
-                f"    ns = 'trt' if {interp_backend!r} == 'trt' else 'ort'",
-                "    plugin_path = os.path.join(vsmlrt_dir, plugin_name)",
-                "    if not hasattr(core, ns) and os.path.isfile(plugin_path):",
-                "        core.std.LoadPlugin(plugin_path)",
-                "from vsmlrt import RIFE, Backend, RIFEModel",
-                f"backend = Backend.TRT(fp16=True) if {interp_backend!r} == 'trt' else Backend.ORT_CUDA(fp16=True)",
-                "rgb = core.resize.Bicubic(rgb24, format=vs.RGBS)",
-                "pad_w = (-rgb.width) % 32",
-                "pad_h = (-rgb.height) % 32",
-                "if pad_w or pad_h:",
-                "    rgb = core.std.AddBorders(rgb, right=pad_w, bottom=pad_h)",
-                f"rgb = RIFE(rgb, multi={interp_multiplier}, model=RIFEModel.v4_6, backend=backend)",
-                "if pad_w or pad_h:",
-                "    rgb = core.std.Crop(rgb, right=pad_w, bottom=pad_h)",
-                'clip = core.resize.Bicubic(rgb, format=vs.YUV420P8, matrix_s="709")',
-            ]
-        )
-
-    lines.extend(
-        [
-            "clip = core.std.AssumeFPS(clip, fpsnum=out_fps.numerator, fpsden=out_fps.denominator)",
-            "clip.set_output()",
-        ]
-    )
-    return "\n".join(lines) + "\n"
 
 
 class VideoPipelineController:
