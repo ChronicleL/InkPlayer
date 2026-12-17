@@ -46,6 +46,7 @@ STATUS_MESSAGE_MS = 5000
 TRACK_REBUILD_DELAY_MS = 150
 DEFAULT_SIZE = (1280, 760)
 RESIZE_MARGIN = 6
+FACE_DETACH_DELAY_MS = 1500
 # 退出时等待去码工作线程删除半成品的上限（结束子进程本身是立即的）
 DEMOSAIC_SHUTDOWN_WAIT_S = 15
 
@@ -121,6 +122,9 @@ class MainWindow(QMainWindow):
         self._beauty_panel: BeautyPanel | None = None
         self._demosaic_dialog: DemosaicDialog | None = None
         self._stats_timer = QTimer(self, interval=STATS_INTERVAL_MS, timeout=self._update_interp_stats)
+        self._face_detach_timer = QTimer(
+            self, singleShot=True, interval=FACE_DETACH_DELAY_MS, timeout=self._detach_face_pipeline_if_unused,
+        )
 
         self._build_layout()
         self._build_status_bar()
@@ -559,8 +563,14 @@ class MainWindow(QMainWindow):
     def _sync_face_shaping(self, params: BeautyConfig) -> None:
         need_pipe = self._beauty.enabled and needs_face_pipeline(params)
         if not need_pipe:
-            self._pipeline.set_face_shaping(False, None, None)
+            if self._beauty.enabled and self._pipeline.face_shaping:
+                # 滑杆拖回 0 时先不卸载：马上又拖回来就得重建管线（重新加载 MediaPipe，开着插帧时还要重载
+                # TensorRT），画面会卡。参数全为 0 时处理器直接返回原帧，晚一点卸载没有副作用。
+                self._face_detach_timer.start()
+            else:
+                self._pipeline.set_face_shaping(False, None, None)
             return
+        self._face_detach_timer.stop()
         model_file = model_manager.models_dir() / "face-landmarker" / model_manager.FACE_LANDMARKER_FILENAME
         seg_file = model_manager.models_dir() / "face-landmarker" / model_manager.SELFIE_SEGMENTER_FILENAME
         face_ready = model_file.is_file() and model_file.stat().st_size > 0
@@ -584,6 +594,13 @@ class MainWindow(QMainWindow):
                 )[-1],
                 self._on_face_model_ready,
             )
+
+    def _detach_face_pipeline_if_unused(self) -> None:
+        if self._beauty.enabled and needs_face_pipeline(self._config.beauty):
+            return
+        self._pipeline.set_face_shaping(False, None, None)
+        if self._beauty.enabled:
+            self._beauty.update(self._config.beauty, person_pipeline_active=self._person_pipeline_active())
 
     def _on_face_model_ready(self, _model_path: Path) -> None:
         if self._beauty.enabled and needs_face_pipeline(self._config.beauty):

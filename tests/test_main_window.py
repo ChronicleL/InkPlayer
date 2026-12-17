@@ -33,6 +33,17 @@ def test_subtitles_not_attached_after_switching_to_another_video(tmp_path):
     assert "a.mp4" in stub.messages[0] and "a.ja.srt" in stub.messages[0]
 
 
+class FakeTimer:
+    def __init__(self):
+        self.active = False
+
+    def start(self):
+        self.active = True
+
+    def stop(self):
+        self.active = False
+
+
 class RecordingPlayer:
     def __init__(self):
         self.props = {"hwdec": "auto-safe"}
@@ -70,6 +81,7 @@ def test_segmenter_downloaded_later_rebuilds_person_pipeline(tmp_path, monkeypat
         _current_task=None,
         _run_task=lambda name, fn, on_done: downloads.append(name),
         _on_face_model_ready=lambda path: None,
+        _face_detach_timer=FakeTimer(),
     )
     stub._person_pipeline_active = lambda: MainWindow._person_pipeline_active(stub)
     params = BeautyConfig(person_only=True, blush=0.3)
@@ -84,6 +96,47 @@ def test_segmenter_downloaded_later_rebuilds_person_pipeline(tmp_path, monkeypat
     MainWindow._sync_face_shaping(stub, params)  # 下载完成后的重新同步
     assert sum(c[:2] == ("vf", "add") for c in player.commands) == adds_before + 1
     assert stub._person_pipeline_active() is True
+
+
+def test_dragging_slider_across_zero_does_not_rebuild_pipeline(tmp_path, monkeypatch):
+    # 回归：腮红从 0 拖到 1% 再拖回 0，每次都 vf remove + vf add，重新加载 MediaPipe（开着插帧还要重载 TensorRT）
+    from inkplayer.core import model_manager
+    from inkplayer.core.config import BeautyConfig
+    from inkplayer.features import video_pipeline
+    from inkplayer.features.video_pipeline import VideoPipelineController
+
+    monkeypatch.setattr(model_manager, "models_dir", lambda: tmp_path / "models")
+    monkeypatch.setattr(video_pipeline, "cache_dir", lambda: tmp_path / "cache")
+    face_dir = tmp_path / "models" / "face-landmarker"
+    face_dir.mkdir(parents=True)
+    (face_dir / model_manager.FACE_LANDMARKER_FILENAME).write_bytes(b"face")
+
+    player = RecordingPlayer()
+    no_face_effects = dict(person_only=False, blush=0.0, lip_tint=0.0, eye_makeup=0.0,
+                           slim_face=0.0, big_eyes=0.0, chin_v=0.0, slim_nose=0.0)
+    blush_zero = BeautyConfig(**no_face_effects)
+    blush_on = BeautyConfig(**{**no_face_effects, "blush": 0.3})
+    updates = []
+    stub = SimpleNamespace(
+        _beauty=SimpleNamespace(enabled=True, update=lambda p, person_pipeline_active: updates.append(p)),
+        _pipeline=VideoPipelineController(player),
+        _current_task=None,
+        _face_detach_timer=FakeTimer(),
+        _config=SimpleNamespace(beauty=blush_on),
+    )
+    stub._person_pipeline_active = lambda: MainWindow._person_pipeline_active(stub)
+
+    MainWindow._sync_face_shaping(stub, blush_on)
+    for params in (blush_zero, blush_on, blush_zero, blush_on):
+        MainWindow._sync_face_shaping(stub, params)
+    vf_commands = [c for c in player.commands if c[0] == "vf"]
+    assert vf_commands == [vf_commands[0]] and vf_commands[0][1] == "add"  # 只挂载了一次
+
+    MainWindow._sync_face_shaping(stub, blush_zero)  # 最后停在 0
+    assert stub._pipeline.face_shaping and stub._face_detach_timer.active
+    stub._config.beauty = blush_zero
+    MainWindow._detach_face_pipeline_if_unused(stub)  # 定时器到点
+    assert stub._pipeline.face_shaping is False
 
 
 def test_subtitles_attached_when_still_playing_same_video(tmp_path):
