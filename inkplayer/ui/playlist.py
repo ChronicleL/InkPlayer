@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QToolButton,
     QVBoxLayout, QWidget,
@@ -14,6 +15,31 @@ from inkplayer.ui.theme import palette_for, svg_icon
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
 SIDEBAR_WIDTH = 260
+# 列表有焦点时这些键归列表（选择、回车播放、Delete 删除），不交给主窗口的全局快捷键（↑↓ 是音量）
+LIST_OWNED_KEYS = frozenset({
+    Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown,
+    Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Delete,
+})
+
+
+class _PlaylistView(QListWidget):
+    delete_pressed = Signal()
+
+    def event(self, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.key() in LIST_OWNED_KEYS
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+        ):
+            event.accept()  # 接受 ShortcutOverride 后，Qt 会把按键交给本控件而不是触发快捷键
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Delete:
+            self.delete_pressed.emit()
+            return
+        super().keyPressEvent(event)
 
 
 class PlaylistDock(QWidget):
@@ -37,12 +63,14 @@ class PlaylistDock(QWidget):
         h_lay.addStretch(1)
         h_lay.addWidget(self._count_lbl)
 
-        self._list = QListWidget()
+        self._list = _PlaylistView()
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._list.setWordWrap(False)
         self._list.setUniformItemSizes(True)
-        self._list.itemDoubleClicked.connect(lambda item: self.play_requested.emit(item.data(PATH_ROLE)))
+        # itemActivated 同时覆盖双击和回车
+        self._list.itemActivated.connect(lambda item: self.play_requested.emit(item.data(PATH_ROLE)))
+        self._list.delete_pressed.connect(self._remove_selected)
 
         footer = QWidget()
         footer.setObjectName("playlistFooter")
