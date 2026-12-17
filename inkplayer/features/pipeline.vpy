@@ -34,7 +34,7 @@ if FACE_SHAPING:
 
     def _warp_frame(n, f):
         rgb = np.dstack([np.asarray(f[p]) for p in range(3)])
-        out = _proc.process(rgb)
+        out = _proc.process(rgb, n)
         if out is rgb:
             return f
         fout = f.copy()

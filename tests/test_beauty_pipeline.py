@@ -11,6 +11,7 @@ import pytest
 from inkplayer.core.config import BeautyConfig, InterpolationConfig
 from inkplayer.features import video_pipeline
 from inkplayer.features.beauty.controller import shader_opts
+from inkplayer.features.beauty import face_warp
 from inkplayer.features.beauty.face_warp import apply_person_beauty_and_makeup, warp_frame_with_landmarks
 from inkplayer.features.beauty.presets import PRESETS, needs_face_pipeline
 from inkplayer.features.video_pipeline import VideoPipelineController, build_pipeline_script
@@ -86,6 +87,72 @@ def test_whitening_without_person_only_stays_on_gpu():
 
 def _all_zero() -> dict:
     return {name: 0.0 for name, value in vars(BeautyConfig()).items() if isinstance(value, float)}
+
+
+def _face_at(x: float, y: float = 100.0) -> np.ndarray:
+    pts = np.zeros((478, 2), dtype=np.float32)
+    pts[:] = [x, y]
+    pts[33], pts[263] = [x - 30, y - 20], [x + 30, y - 20]  # 眼距 60
+    return pts
+
+
+def test_faces_matched_by_position_when_detection_order_swaps():
+    # 回归：按下标配对时，两个人的返回顺序一对调，平滑后的关键点落在两张脸之间
+    previous = [_face_at(100), _face_at(500)]
+    smoothed, missed = face_warp.smooth_faces(previous, [_face_at(505), _face_at(102)], missed=0)
+    assert missed == 0
+    assert abs(smoothed[0][face_warp.NOSE_CENTER_PT, 0] - 505) < 10
+    assert abs(smoothed[1][face_warp.NOSE_CENTER_PT, 0] - 102) < 10
+
+
+def test_face_that_jumped_far_is_not_blended_with_old_position():
+    smoothed, _ = face_warp.smooth_faces([_face_at(100)], [_face_at(900)], missed=0)
+    assert smoothed[0][face_warp.NOSE_CENTER_PT, 0] == 900
+
+
+def test_brief_missed_detection_keeps_effect():
+    # 回归：漏检一次就清空，侧脸 / 运动模糊时脸型和妆容一闪一闪
+    faces = [_face_at(100)]
+    kept, missed = face_warp.smooth_faces(faces, [], missed=0)
+    assert kept == faces and missed == 1
+    kept, missed = face_warp.smooth_faces(kept, [], missed=missed)
+    assert kept == faces
+    cleared, missed = face_warp.smooth_faces(kept, [], missed=missed)
+    assert cleared == [] and missed == face_warp.MAX_MISSED_DETECTIONS
+
+
+def _processor_without_models(detections, monkeypatch, calls):
+    proc = object.__new__(face_warp.FaceBeautyProcessor)
+    proc._reset_tracking()
+    proc._params = {"big_eyes": 0.5, "blush": 0.3}
+    proc._last_param_read = float("inf")  # 不去读参数文件
+    queue = list(detections)
+    proc._detect = lambda frame, need_segmenter: (queue.pop(0), None)
+    monkeypatch.setattr(face_warp, "apply_person_beauty_and_makeup",
+                        lambda frame, faces, mask, params: calls.append(("makeup", faces)) or frame)
+    monkeypatch.setattr(face_warp, "warp_frame_with_landmarks",
+                        lambda frame, faces, params: calls.append(("warp", faces)) or frame)
+    return proc
+
+
+def test_makeup_is_applied_before_warping(monkeypatch):
+    # 回归：先变形再用变形前的关键点上妆，开大眼时眼线落到眼白上
+    calls = []
+    proc = _processor_without_models([[_face_at(100)]], monkeypatch, calls)
+    proc.process(np.zeros((4, 4, 3), dtype=np.uint8), frame_number=0)
+    assert [c[0] for c in calls] == ["makeup", "warp"]
+
+
+def test_seeking_resets_tracking_instead_of_blending_old_position(monkeypatch):
+    # 回归：拖动进度条后第一次检测会和旧画面的人脸位置按 0.65/0.35 混合
+    calls = []
+    proc = _processor_without_models([[_face_at(100)], [_face_at(400)]], monkeypatch, calls)
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    proc.process(frame, frame_number=10)
+    proc.process(frame, frame_number=11)  # 连续帧，DETECT_INTERVAL=2 时不检测
+    proc.process(frame, frame_number=500)  # 跳转：必须立即重新检测且不混合
+    last_faces = calls[-1][1]
+    assert last_faces[0][face_warp.NOSE_CENTER_PT, 0] == 400
 
 
 def test_warp_frame_with_landmarks_modifies_face_pixels_gently():

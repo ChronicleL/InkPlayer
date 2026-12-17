@@ -54,6 +54,33 @@ MAKEUP_WORK_SIDE = 320
 GRID_SCALE = 4
 EMA_ALPHA = 0.65
 MAX_FACES = 2
+MAX_MISSED_DETECTIONS = 3  # 连续漏检这么多次才清空效果，避免侧脸 / 运动模糊时一闪一闪
+FACE_MATCH_MAX_EYE_SPANS = 1.0  # 两次检测之间鼻尖移动超过一个眼距，视为不同的人，不做平滑
+LEFT_EYE_OUTER_PT, RIGHT_EYE_OUTER_PT = 33, 263
+
+
+def smooth_faces(
+    previous: list[np.ndarray], detected: list[np.ndarray], missed: int,
+) -> tuple[list[np.ndarray], int]:
+    """把新检测到的人脸与上一次结果按鼻尖位置配对后做 EMA 平滑，返回 (平滑结果, 连续漏检次数)。
+
+    MediaPipe 不保证多张脸的返回顺序，按列表下标配对会把两个人的关键点混在一起。
+    """
+    if not detected:
+        missed += 1
+        return (previous if missed < MAX_MISSED_DETECTIONS else []), missed
+    unused = list(range(len(previous)))
+    smoothed: list[np.ndarray] = []
+    for cur in detected:
+        nose = cur[NOSE_CENTER_PT]
+        eye_span = max(1.0, float(np.linalg.norm(cur[LEFT_EYE_OUTER_PT] - cur[RIGHT_EYE_OUTER_PT])))
+        best = min(unused, key=lambda i: float(np.linalg.norm(previous[i][NOSE_CENTER_PT] - nose)), default=None)
+        if best is not None and np.linalg.norm(previous[best][NOSE_CENTER_PT] - nose) <= FACE_MATCH_MAX_EYE_SPANS * eye_span:
+            unused.remove(best)
+            smoothed.append(EMA_ALPHA * cur + (1.0 - EMA_ALPHA) * previous[best])
+        else:
+            smoothed.append(cur)
+    return smoothed, 0
 
 _BASE_GRID_CACHE: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
 
@@ -397,9 +424,7 @@ class FaceBeautyProcessor:
         self._params_path = params_path
         self._params: dict[str, Any] = {}
         self._last_param_read = 0.0
-        self._frame_idx = 0
-        self._smoothed_faces: list[np.ndarray] = []
-        self._smoothed_person_mask: np.ndarray | None = None
+        self._reset_tracking()
 
         opts = FaceLandmarkerOptions(
             base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
@@ -468,7 +493,20 @@ class FaceBeautyProcessor:
         cy = max(0, min(mh - 1, int(faces[0][NOSE_CENTER_PT, 1] / max(1, h) * mh)))
         return float(mask[cy, cx])
 
-    def process(self, frame_rgb: np.ndarray) -> np.ndarray:
+    def _reset_tracking(self) -> None:
+        self._frame_idx = 0  # 为 0 时下一帧立即检测
+        self._last_frame_number: int | None = None
+        self._missed_detections = 0
+        self._smoothed_faces: list[np.ndarray] = []
+        self._smoothed_person_mask: np.ndarray | None = None
+
+    def process(self, frame_rgb: np.ndarray, frame_number: int | None = None) -> np.ndarray:
+        """frame_number：VapourSynth 传入的帧号。帧号不连续（拖动进度条、切换片段）时
+        清空平滑状态并立即重新检测，否则新画面会和旧位置的关键点混在一起。"""
+        if frame_number is not None:
+            if self._last_frame_number is not None and frame_number != self._last_frame_number + 1:
+                self._reset_tracking()
+            self._last_frame_number = frame_number
         params = self._read_params()
         has_warp = max(
             float(params.get("slim_face", 0.0)),
@@ -497,15 +535,9 @@ class FaceBeautyProcessor:
         need_segmenter = bool(params.get("person_only", False))
         if self._frame_idx % DETECT_INTERVAL == 0 or (not self._smoothed_faces and self._smoothed_person_mask is None):
             detected, pmask = self._detect(frame_rgb, need_segmenter=need_segmenter)
-            if not detected:
-                self._smoothed_faces = []
-            elif len(detected) == len(self._smoothed_faces):
-                self._smoothed_faces = [
-                    EMA_ALPHA * cur + (1.0 - EMA_ALPHA) * prev
-                    for cur, prev in zip(detected, self._smoothed_faces)
-                ]
-            else:
-                self._smoothed_faces = detected
+            self._smoothed_faces, self._missed_detections = smooth_faces(
+                self._smoothed_faces, detected, self._missed_detections,
+            )
 
             if pmask is None:
                 self._smoothed_person_mask = None
@@ -515,9 +547,10 @@ class FaceBeautyProcessor:
                 self._smoothed_person_mask = pmask
         self._frame_idx += 1
 
+        # 先在原始五官位置上妆，再变形，妆容才会跟着五官一起移动（反过来大眼时眼线会落到眼白上）
         out = frame_rgb
-        if has_warp and self._smoothed_faces:
-            out = warp_frame_with_landmarks(out, self._smoothed_faces, params)
         if has_person_fx or has_makeup:
             out = apply_person_beauty_and_makeup(out, self._smoothed_faces, self._smoothed_person_mask, params)
+        if has_warp and self._smoothed_faces:
+            out = warp_frame_with_landmarks(out, self._smoothed_faces, params)
         return out
