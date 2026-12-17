@@ -21,14 +21,17 @@
   - P6 人物美颜：五官微调、仅美颜人物（人物分割）、轻妆容、预设 + 自定义存档。
   - P7 智能分段去码 + 独立任务队列；P8 PotPlayer 风格界面、深浅主题、播放列表持久化、`InkPlayer.bat`。
   - 2026-12-17 修复了 4 个问题（详见 PROGRESS.md "已修复"）：只装基础依赖无法启动；关掉「仅美颜人物」后妆容无效；插帧两份 RIFE 代码合并为唯一模板 `features/pipeline.vpy`；新增 `demosaic` 可选依赖组并更新 `uv.lock`。
+  - 2026-12-17 做了一次全面代码审查（4 个方向并行），修掉最高优先级的 10 条（PROGRESS.md "第二批"）：退出时去码子进程残留、AI 字幕覆盖同名字幕、字幕挂错视频、翻译放在识别后检查、管线失败不回滚、分割模型下载后不加载、m2ts 时间戳、去码输出容器、进度条不能拖动、pythonw 下异常不可见。其余发现列在 PROGRESS.md "审查发现、尚未处理"。
 - 已验证：
   - 2026-12-17 用户在 RTX 4070 个人电脑上确认人物美颜性能够用（没有具体帧率数据）。
-  - 2026-12-17 在另一台开发机（Anaconda Python 3.13.9，无 libmpv、无 N 卡，OpenCV 临时装到单独目录）跑 `pytest`：**71 项全部通过**。
-  - 新增的回归测试都确认过：对修复前的代码会失败，对修复后的代码会通过（`test_base_install.py`、`test_makeup_still_applies_after_turning_off_person_only`）。
+  - 2026-12-17 在另一台开发机（Anaconda Python 3.13.9，无 libmpv、无 N 卡、未装 OpenCV）跑 `pytest`：97 项中 94 项通过，3 项因缺 `cv2` 失败；这 3 项测的函数在当天较早装上 OpenCV 时全部通过，之后没改动。
+  - 所有新增的回归测试都确认过：对修复前的代码会失败，对修复后的代码会通过。
+  - 用假播放内核在离屏模式下构建主窗口并正常关闭。
   - 统一管线模板用假 VapourSynth 实际执行，覆盖只插帧（三种后端）、只美颜、美颜 + MVTools、美颜 + RIFE 四类组合。
   - `uv lock` 后锁文件只多了新依赖组的声明，没有任何包的版本变化。
 - 未验证 / 被跳过：
   - **合并后的 `pipeline.vpy` 没有在真实 mpv + VapourSynth 上跑过**（插帧和人物美颜都要重新开一次确认）。
+  - **第二批 10 条修复都没在真实 mpv / lada / ffmpeg 上跑过**，尤其是：有任务时关闭窗口的确认框与进程树结束、webm 源输出 mkv 后 ffmpeg / lada 是否正常、m2ts 实际扫描结果、真实鼠标拖动进度条。
   - 只执行 `uv sync`（不带可选依赖）后真正打开播放器：只验证了能导入主程序。
   - 个人电脑上装了 `demosaic` 依赖组后的全量测试结果。
   - 关掉「仅美颜人物」只开妆容的真实视频效果；人物分割、腮红、唇釉、眼妆的效果。
@@ -46,7 +49,7 @@
 - [inkplayer/features/beauty/controller.py](inkplayer/features/beauty/controller.py) — GLSL 着色器参数（人物管线就绪且开了「仅美颜人物」时卸掉美白提亮）；`write_warp_params` 写人物层参数。
 - [inkplayer/features/demosaic/smart_runner.py](inkplayer/features/demosaic/smart_runner.py) — `run_smart_demosaic` 三步流程；`resolve_ffmpeg` 查找 ffmpeg。
 - [inkplayer/features/demosaic/scanner.py](inkplayer/features/demosaic/scanner.py) — 抽帧 + ONNX 检测；numpy / cv2 只在 `prepare_yolo_batch`（第 111 行）里导入。
-- [inkplayer/features/demosaic/queue.py](inkplayer/features/demosaic/queue.py)、[lada_runner.py](inkplayer/features/demosaic/lada_runner.py) — 独立去码队列；lada 子进程、可执行文件查找（含注册表 PATH）、输出命名 `<名>_demosaic.mp4`。
+- [inkplayer/features/demosaic/queue.py](inkplayer/features/demosaic/queue.py)、[lada_runner.py](inkplayer/features/demosaic/lada_runner.py) — 独立去码队列；lada 子进程、可执行文件查找（含注册表 PATH）、输出命名 `<名>_demosaic.<扩展名>`（非 mp4 / mkv / mov 源改为 mkv）。
 - [inkplayer/player/mpv_widget.py](inkplayer/player/mpv_widget.py) — `get_property` 用属性访问读**运行时**属性。不要改回 `mpv[name]`（那样读的是 `options/` 选项值，已踩过坑）。
 - [inkplayer/core/gpu.py](inkplayer/core/gpu.py) — `ensure_cuda_dll_paths` 注册虚拟环境里 `nvidia/*/bin`，CUDA 12 / cuDNN 9 靠它找到。
 - [pyproject.toml](pyproject.toml) — 可选依赖组 `asr` / `translate` / `interpolation` / `beauty` / `demosaic`。
@@ -78,15 +81,17 @@
 
 ## 6. 下一步
 按顺序做；每步完成后更新 PROGRESS.md 并单独提交。
-1. 在 RTX 4070 机器上拉取最新代码，执行 `uv sync --all-extras` 和 `uv run pytest`，确认 71 项全部通过。
-2. **回归验证合并后的管线**：在真实播放器里分别开"只插帧（trt / mvtools）""只人物美颜""人物美颜 + 插帧"，确认画面正常、帧率和合并前一致（P4 的基准是 1080p 2x `48 fps / 0 掉帧`）。
-3. 关掉「仅美颜人物」只开腮红 / 唇釉 / 眼妆，确认妆容生效、背景不变亮。
-4. **测智能分段去码**：找有码片段分布不同的样片，记录扫描耗时、命中区间是否准确、拼接处有无跳帧或音画错位、相比全片的总耗时；逐个试 4 档速度预设。
-5. 只执行 `uv sync`（新建一个干净虚拟环境）后打开播放器播放一个视频。
-6. 界面检查：无边框拖动 / 最大化 / 置顶、多显示器、高 DPI、浅色主题可读性、播放列表里文件被删后的行为。
-7. 重测新版 GLSL 着色器帧耗时（mpv 统计页按 `i`）。
-8. 核实 MediaPipe 模型许可；把 `selfie_segmenter` 下载地址换成固定版本；考虑在设置里加 ffmpeg 路径。
-9. 用户填 API Key 后测一次在线翻译。
+1. 在 RTX 4070 机器上拉取最新代码，执行 `uv sync --all-extras` 和 `uv run pytest`，确认 97 项全部通过。
+2. **回归验证合并后的管线**：在真实播放器里分别开"只插帧（trt / mvtools）""只人物美颜""人物美颜 + 插帧"，确认画面正常、帧率和合并前一致（P4 的基准是 1080p 2x `48 fps / 0 掉帧`）。顺便在没装 VapourSynth 的环境里开插帧，确认报错后勾选状态和 hwdec 都恢复原样。
+3. 关掉「仅美颜人物」只开腮红 / 唇釉 / 眼妆，确认妆容生效、背景不变亮；再勾上「仅美颜人物」（删掉 `selfie_segmenter.tflite` 让它重新下载），确认下载完成后脖子和手臂也被提亮。
+4. **测智能分段去码**：找有码片段分布不同的样片，记录扫描耗时、命中区间是否准确、拼接处有无跳帧或音画错位、相比全片的总耗时；逐个试 4 档速度预设。额外测：一个 `.webm` 源（应输出 `.mkv`）、一个 `.m2ts` 源；任务进行中关闭播放器，确认有确认框、任务管理器里 lada / ffmpeg 都已结束、源目录没有半成品。
+5. 字幕：目录里先放一个同名 `.srt` 再生成，确认不被覆盖；生成期间切到别的视频；目标语言填 `zh-TW` 走一次离线翻译。
+6. 只执行 `uv sync`（新建一个干净虚拟环境）后打开播放器播放一个视频。
+7. 界面检查：无边框拖动 / 最大化 / 置顶、多显示器、高 DPI、浅色主题可读性、播放列表里文件被删后的行为。
+8. 重测新版 GLSL 着色器帧耗时（mpv 统计页按 `i`）。
+9. 核实 MediaPipe 模型许可；把 `selfie_segmenter` 下载地址换成固定版本；考虑在设置里加 ffmpeg 路径。
+10. 用户填 API Key 后测一次在线翻译。
+11. 之后按 PROGRESS.md "审查发现、尚未处理" 的顺序继续修（先体验与正确性，再性能），修之前和用户确认范围。
 
 **给后续 agent 的约束**：
 - 不要改技术栈或第 1、4 节的方向，有异议先问用户。
