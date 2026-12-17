@@ -630,11 +630,15 @@ class MainWindow(QMainWindow):
         self._run_task(
             "字幕生成",
             lambda ctx: generate_subtitles(media, cfg.asr, translate_cfg, cfg.hf_endpoint, ctx),
-            self._on_subtitles_ready,
+            lambda result: self._on_subtitles_ready(media, result),
         )
 
-    def _on_subtitles_ready(self, result: SubtitleResult) -> None:
-        self._attach_subtitle(result.path)
+    def _on_subtitles_ready(self, media: Path, result: SubtitleResult) -> None:
+        # 识别可能要几十分钟，期间用户可能已经切到别的视频，不能把字幕挂错
+        if self._player.current_path == media:
+            self._attach_subtitle(result.path)
+        else:
+            self._show_status_message(f"当前播放的已不是「{media.name}」，字幕未自动加载，已保存到 {result.path}")
         if result.warning:
             QMessageBox.warning(self, "字幕生成", result.warning)
 
