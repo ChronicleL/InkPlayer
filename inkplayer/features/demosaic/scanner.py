@@ -6,11 +6,12 @@ import logging
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from inkplayer.core.cancellation import TaskCancelled, TaskContext
+
+if TYPE_CHECKING:  # numpy 属于可选依赖，运行时在函数内导入，保证只装基础依赖时主程序能启动
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ def merge_hit_timestamps(
 def prepare_yolo_batch(frames_rgb: list[np.ndarray], input_size: int = DEFAULT_INPUT_SIZE) -> np.ndarray:
     """将一批 RGB uint8 帧缩放到固定正方形 letterbox，输出 float16 NCHW 张量。"""
     import cv2
+    import numpy as np
 
     batch = np.empty((len(frames_rgb), 3, input_size, input_size), dtype=np.float16)
     for i, img in enumerate(frames_rgb):
