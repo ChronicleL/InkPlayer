@@ -1,87 +1,119 @@
 # 开发进度
 
-> 最后更新：2026-12-15
+> 最后更新：2026-12-17（同步至提交 `6806a3b`）
 
 ## 阶段总览
 
-| 阶段 | 内容 | 代码 | 本机验证 | 真实环境验证 |
-|---|---|---|---|---|
-| P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | - | - | **已核实**（Python 3.13 + CUDA12/cuDNN9 + VS79 + HF 仓库） |
-| P1 | 基础播放器 | 已完成框架 | UI 用假播放内核冒烟通过 | **已验证**（`libmpv v0.42` + 10 格式 + `d3d11va` + 续播） |
-| P2 | 字幕生成与翻译 | 已完成框架 | 流程编排单测通过 | **部分已验证**（Whisper CPU/CUDA + NLLB 离线 + ASS 挂载通过；在线翻译未用真实 API Key 测试） |
-| P3 | 美颜着色器 | 已完成框架 | 控制器单测通过 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
-| P4 | 插帧 | 已完成框架 | 脚本生成/滤镜字符串单测通过 | **已验证**（`mvtools` 与 `RIFE TensorRT` 1080p 2x 均 `48 fps / 0 掉帧`） |
-| P5 | 去马赛克 | 已完成框架 | 用假命令跑通进程管理单测 | **已验证**（`lada-cli v0.11.0` 1080p 实测进度解析/音画同步/切换续播通过） |
+| 阶段 | 内容 | 真实环境验证（Windows 11 + RTX 4070 12GB） |
+|---|---|---|
+| P0 | 技术验证：依赖兼容、libmpv、模型仓库核实 | **已核实**（Python 3.13.16 + CUDA12/cuDNN9 + VapourSynth R79 + HF 仓库 revision 固定） |
+| P1 | 基础播放器 | **已验证**（`libmpv v0.42` + 10 种格式 + `d3d11va` 硬解 + 续播） |
+| P2 | 字幕生成与翻译 | **部分已验证**（Whisper CPU/CUDA + NLLB 离线 + ASS 挂载通过；在线翻译未用真实 API Key 测） |
+| P3 | 美颜 GLSL 着色器 | **已验证**（mpv 编译无报错，1080p 实测 `0.04 ms/帧`） |
+| P4 | 插帧 | **已验证**（`mvtools` 与 `RIFE TensorRT` 1080p 2x 均 `48 fps / 0 掉帧`） |
+| P5 | 去马赛克（lada 全片） | **已验证**（`lada-cli v0.11.0` 1080p：进度解析、音画同步、切换续播） |
+| P6 | 人物美颜：五官微调 + 仅美颜人物 + 轻妆容 + 预设 | **部分验证**：早期版本（瘦脸/大眼/去油光）用 mpv 渲染截图目视检查过；后加的人物分割、腮红、唇釉、眼妆**未记录验证**；**性能未测** |
+| P7 | 智能分段去马赛克 + 独立任务队列 | **部分验证**：提交记录显示做过真实运行（修复过跨编码器拼接导致的画面损坏），但**没有记录验证数据** |
+| P8 | 界面重做：PotPlayer 风格无边框窗口、深浅主题、播放列表记忆 | **未记录验证**（无截图或检查清单） |
 
-P1–P5 核心路径已在 Windows 11 + NVIDIA GeForce RTX 4070 (12GB) 上完成真实环境联调（仅在线翻译因未配置真实 API Key 待用户自测）。
+## 已验证
 
-## 已验证（单元单测 + RTX 4070 真实环境）
+### 单元测试
 
-- `pytest`：49 项全部通过，覆盖：
-  - 配置：旧配置缺字段可加载、类型错误和损坏 JSON 明确报错
+- 共 64 项（`uv run pytest`）。在装齐全部可选依赖的环境中应全部通过（个人电脑上的最新结果未记录，待补）。
+- 2026-12-17 在开发机（Anaconda Python 3.13.9，未装 OpenCV）上运行：61 项通过，3 项因 `ModuleNotFoundError: No module named 'cv2'` 失败（`test_beauty_pipeline.py` 2 项、`test_smart_demosaic.py` 1 项）。这些测试需要 `beauty` 可选依赖里的 OpenCV。
+- 覆盖范围：
+  - 配置：旧配置缺字段可加载、类型错误和损坏 JSON 明确报错、新字段（`custom_beauty`、`playlist`、`demosaic.mode` 等）往返保存
   - SRT/ASS：时间进位、花括号转义防样式注入、译文数量不一致报错
   - 翻译：在线结果缺行时报错（防字幕错位）、分批、离线语言代码映射
-  - 插帧：mpv 选项长度前缀按 UTF-8 字节计算、生成的 vpy 可编译、开/关插帧正确恢复 hwdec
-  - 去马赛克：用模拟 lada 的子进程验证进度解析、成功/失败/取消、缓存复用、取消和失败后不留半成品
+  - 插帧：mpv 选项长度前缀按 UTF-8 字节计算、生成的 vpy 可编译、`AssumeFPS` 在 `FlowFPS` 之前、RIFE 补边到 32 倍数、开/关插帧正确恢复 hwdec
+  - 去马赛克：进度解析；输出写到源视频同目录并加 `_demosaic` 后缀、重复导出递增为 `_2` 不覆盖；成功/失败/取消不留半成品；可执行文件从注册表 PATH 回退查找；队列按顺序执行
+  - 智能分段：命中时间点补边合并成区间、时间线切分、YOLO 输入预处理、无马赛克时跳过、有码比例高时退回全片、用 concat 滤镜拼接、片段超过输入上限时分批拼接
+  - 人物美颜：管线脚本在各模式下可编译、五官微调与插帧共用节点的开关协调、五官微调只轻微改动脸部像素、仅美颜人物时背景不变、GPU 着色器在人物管线就绪时卸掉美白提亮；美颜面板 / 控制栏 / 播放列表离屏构建
   - 任务队列：快速完成的任务结果不丢失、回调在主线程执行、取消可达
-  - 字幕流程：同语言跳过翻译、输出路径与命名
-- UI 冒烟（PySide6 离屏 + 假播放内核）：主窗口/菜单/设置对话框可构建；轨道菜单、全屏切换、美颜/插帧开关、后台任务成功与失败路径正常。
-- 冒烟中发现并修复：任务在信号连接前就结束会丢失结果（`core/tasks.py` 改为先连接后 `start()`，已加回归测试）。
+  - mpv 封装：运行时属性读写不走 `options/` 前缀；CUDA DLL 目录只注册一次
 
-## 未验证 / 待核实（P0 优先处理）
+### 播放内核（`player/mpv_widget.py`）
 
-播放内核（`player/mpv_widget.py`，已实测）：
-- [x] python-mpv 能否找到 `third_party/mpv/libmpv-2.dll`（实测 `mpv v0.42.0-269-gafd386480` 加载与 `MainWindow` 嵌入启动正常）
-- [x] mpv 选项 `watch_later_dir`、`keep_open`、`log_handler` 写法是否正确；续播是否生效（实测 30s 视频关闭前 10.4s、重开自动续播至 10.7s）
-- [x] `event_callback("file-loaded")`、`eof-reached` 观察是否按预期触发（实测 `file_loaded` 与 `end_reached` 信号均正常触发；并修复了 `get_property` / `tracks` 误读 `options/` 前缀的问题）
-- [x] 嵌入后键盘快捷键是否被 mpv 子窗口吞掉；拖放到视频区域是否被 mpv 自己处理（实测焦点在 `MpvWidget` 时 `Space` 快捷键正常触发；`WS_EX_ACCEPTFILES` 为 `False`，拖放归 Qt 父窗口）
-- [x] 主流格式逐个播放、`hwdec-current` 确认硬解生效（实测 `mp4 / mkv / avi / flv / webm / mov / mp3 / flac / aac / opus` 均正常加载，`1080p` 下 `hwdec-current=d3d11va`）
+- [x] python-mpv 能找到 `third_party/mpv/libmpv-2.dll`（实测 `mpv v0.42.0-269-gafd386480`，`MainWindow` 嵌入启动正常）
+- [x] `watch_later_dir`、`keep_open`、`log_handler` 写法正确；续播生效（30s 视频关闭前 10.4s，重开续播至 10.7s）
+- [x] `file-loaded` 事件、`eof-reached` 观察正常触发；修复了 `get_property` / `tracks` 误读 `options/` 前缀的问题
+- [x] 焦点在视频区域时 `Space` 快捷键正常；`WS_EX_ACCEPTFILES` 为 `False`，拖放归 Qt 父窗口处理
+- [x] `mp4 / mkv / avi / flv / webm / mov / mp3 / flac / aac / opus` 均正常加载，1080p 下 `hwdec-current=d3d11va`
 
-字幕（`features/subtitles/`，已实测离线流程）：
-- [x] 依赖在 Python 3.13 下能否安装（`uv sync --all-extras` 在 Python 3.13.16 下安装通过；锁定 `av>=11,<17` 以兼容 `faster-whisper` 的 `metadata_errors` 参数，并通过 `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 补齐 CUDA 12 / cuDNN 9 DLL）
-- [x] 模型仓库名核实：`mobiuslabsgmbh/faster-whisper-large-v3-turbo`、`Systran/faster-whisper-*`、`JustFrederik/nllb-200-distilled-600M-ct2-int8` 均已核实并已在 `core/model_manager.py` 固定 `revision`
-- [x] NLLB 的 ct2 仓库是否自带分词文件（已核实自带 `sentencepiece.bpe.model` / `tokenizer.json` 等且 `transformers` 加载正常，已移除单独的 `nllb-200-tokenizer` 条目）
-- [x] 真实音频识别效果、CUDA 和 CPU 两种设备都要跑（实测 8s/30s 英文 TTS 语音：`whisper-small` CPU 约 1x 实时、CUDA 1.42s；`whisper-large-v3-turbo` CUDA 30s 音频含加载 6.59s；NLLB 离线翻译与双语 `.ass` 在 mpv 挂载正常）
-- [ ] 在线翻译用真实 API 测一次（未提供真实 API Key，仅单测覆盖；待用户填 Key 后验证）
+### 字幕（`features/subtitles/`）
 
-美颜（`features/beauty/beauty.glsl`）：
-- [x] 着色器能否被 mpv 编译；`//!PARAM` 与 `set glsl-shader-opts` 实时调参是否生效（实测零报错零警告，实时更新生效）
-- [x] 1080p 下的帧耗时（RTX 4070 实测 `vo-passes` 中 `Inkplayer beauty` pass 平均 `39.03 us ≈ 0.04 ms/帧`）
+- [x] `uv sync --all-extras` 在 Python 3.13.16 下安装通过；`av>=11,<17` 兼容 faster-whisper 的 `metadata_errors` 参数；`nvidia-cublas-cu12` + `nvidia-cudnn-cu12` 提供 CUDA 12 / cuDNN 9 DLL
+- [x] 模型仓库已核实并在 `core/model_manager.py` 固定 `revision`；NLLB 的 CT2 仓库自带分词文件，已删掉单独的 tokenizer 条目
+- [x] 实测：`whisper-small` CPU 约 1x 实时、CUDA 8s 音频 1.42s；`whisper-large-v3-turbo` CUDA 30s 音频含加载 6.59s；NLLB 离线翻译与双语 `.ass` 在 mpv 挂载正常
+- [ ] 在线翻译用真实 API Key 测一次
 
-插帧（`features/interpolation/`，已实测）：
-- [x] libmpv 构建是否带 VapourSynth；VapourSynth 与 Python 版本匹配（实测 `libmpv-2.dll` 含 `VSScript`，`vapoursynth==79` 兼容 Python 3.13 且同时加载 API 4 的 `vapoursynth-mvtools==29` 与 API 3 的 `vs-mlrt v15.16`；R80+ 移除 API 3）
-- [x] vs-mlrt API 名称（`RIFEModel.v4_6`、`Backend.TRT` / `ORT_CUDA`）与当前版本一致（已在 `D:\tools\vs-mlrt\vsmlrt.py` 核实，且 `core.trt` / `core.ort` 加载成功）
-- [x] MVTools 对输入格式的要求；`AssumeFPS` 后 mpv 时间戳是否正确（已修复 `rife.vpy`：`video_in` 无帧率，需在 `FlowFPS` 前置 `AssumeFPS`；RIFE 需 `AddBorders`/`Crop` 补齐 32 倍数高度以支持 1080p；时间戳推进正常）
-- [x] `hwdec=auto-copy-safe` 在当前 mpv 版本有效（实测开启切至 `d3d11va-copy`，关闭正确恢复 `['auto-safe']` / `d3d11va`）
-- [x] RTX 4070 实测 1080p 2x 实时性能：`trt`（首次构建 engine 约 86s，缓存后秒开）与 `mvtools` 均实测 `estimated-vf-fps=48.0`、`frame-drop-count=0`（注：`vsmlrt-tensorrt` 分发包中的 `vsort` 为 DirectML 版，不含 `onnxruntime_providers_cuda.dll`，`ort_cuda` 需 `vsmlrt-cuda` 分发包）
+### 美颜 GLSL 着色器（`features/beauty/beauty.glsl`）
 
-去马赛克（`features/demosaic/lada_runner.py`，已实测）：
-- [x] lada-cli 实际参数、进度输出格式（已核实 `lada-cli v0.11.0` 默认 `--input {input} --output {output}` 与 `cuda:0` 可用；进度输出含百分比并被 `_PROGRESS_RE` 精确解析 `0%`–`100%`）
-- [x] 输出编码（NVENC）参数如何传给 lada（`lada-cli v0.11.0` 默认即使用 `--encoding-preset hevc-nvidia-gpu-hq`，1080p 3s 视频实测 11.01s 完成且输出 `hevc + aac` 音画时长一致）
-- [x] 处理完切换播放后位置是否保持（实测 `_on_demosaic_done` 调用 `play(output, start=...)` 正常切换至修复后视频并从指定位置起播）
+- [x] mpv 编译零报错零警告；`set glsl-shader-opts` 实时调参生效
+- [x] 1080p 帧耗时：`Inkplayer beauty` pass 平均 39.03 µs（约 0.04 ms/帧）。注意：这是 P3 时的版本，之后着色器改为宽步长双边滤波并加了去油光、对比度参数，**新版本耗时未重测**
+
+### 插帧（`features/interpolation/` + `features/video_pipeline.py`）
+
+- [x] `libmpv-2.dll` 含 VSScript；`vapoursynth==79` 兼容 Python 3.13，同时能加载 API 4 的 `vapoursynth-mvtools==29` 与 API 3 的 `vs-mlrt v15.16`（R80+ 移除 API 3，所以锁定 `<=79`）
+- [x] vs-mlrt 的 `RIFEModel.v4_6`、`Backend.TRT` / `ORT_CUDA` 名称已核实，`core.trt` / `core.ort` 加载成功
+- [x] `video_in` 没有帧率，需在 `FlowFPS` 前先 `AssumeFPS`；RIFE 需 `AddBorders`/`Crop` 补到 32 的倍数才能处理 1080p
+- [x] `hwdec=auto-copy-safe` 有效（开启切到 `d3d11va-copy`，关闭恢复）
+- [x] 1080p 2x：`trt`（首次构建 engine 约 86s，缓存后秒开）与 `mvtools` 均 `estimated-vf-fps=48.0`、`frame-drop-count=0`
+- 注：`vsmlrt-tensorrt` 发行包里的 `vsort` 是 DirectML 版，不含 `onnxruntime_providers_cuda.dll`；要用 `ort_cuda` 后端需下载 `vsmlrt-cuda` 发行包
+- [ ] 插帧与五官微调同时开启（共用一个 VapourSynth 节点）时的帧率**未测**
+
+### 去马赛克（`features/demosaic/`）
+
+- [x] `lada-cli v0.11.0` 默认参数 `--input {input} --output {output}`，`cuda:0` 可用；进度百分比能被 `_PROGRESS_RE` 解析
+- [x] 默认编码 `--encoding-preset hevc-nvidia-gpu-hq`，1080p 3s 视频 11.01s 完成，输出 `hevc + aac`，音画时长一致
+- [x] 处理完切换播放时能从指定位置起播（P5 时的行为；现在去码改为独立队列导出，完成后由队列窗口发起播放，**新流程未记录验证**）
+- [ ] 智能分段模式的端到端结果（命中区间是否准确、分段拼接处有无跳帧/音画错位、相比全片的提速）未记录
+- [ ] 设置里 4 档速度预设（HEVC HQ / Balanced / H.264 Fast / DeepMosaics）是否都能被 `lada-cli v0.11.0` 接受，未记录
+
+## 未验证 / 待核实
+
+人物美颜（P6）：
+- [ ] 五官微调 + 人物分割 + 妆容是在 VapourSynth 里**逐帧用 CPU（MediaPipe + OpenCV + numpy）**处理的，1080p 下能否保持实时、CPU 占用多少，**完全没测**。"仅美颜人物"默认开启（`BeautyConfig.person_only=True`），所以默认路径就是这条 CPU 路径
+- [ ] 人脸检测每 `DETECT_INTERVAL` 帧一次 + EMA 平滑，快速转头、多人、侧脸时的稳定性
+- [ ] 腮红、唇釉、眼妆的效果（只有单测，没有截图记录）
+- [ ] MediaPipe 模型（`face_landmarker.task`、`selfie_segmenter.tflite`）的许可证（推测为 Apache-2.0，待核实）
+
+智能去马赛克（P7）：
+- [ ] 扫描用的 `onnxruntime` 没有在 `pyproject.toml` 声明，是 `faster-whisper` 间接带进来的 CPU 版，所以扫描实际**跑在 CPU 上**（代码会优先选 CUDA，但 CPU 版没有 CUDA provider）。扫描耗时未测
+- [ ] `ffmpeg` 是外部依赖（分段切割与拼接要用），查找顺序：PATH → 注册表 PATH → 各盘 `\tools\ffmpeg\ffmpeg.exe`；README 已补说明，没有 ffmpeg 时的报错提示是否清楚未测
+
+界面（P8）：
+- [ ] 无边框窗口的拖动、最大化、置顶、多显示器、高 DPI 缩放
+- [ ] 浅色主题下各控件是否都可读
+- [ ] 播放列表记忆：文件被移动或删除后重开的行为
+
+## 已知问题（代码层面，未修）
+
+- **只装基础依赖时无法启动**：`ui/main_window.py` → `features/demosaic/queue.py` → `smart_runner.py` → `scanner.py` 在模块顶层 `import numpy`，而 `numpy` 不在基础依赖里。只执行 `uv sync`（不带可选依赖）时，启动会抛 `ModuleNotFoundError: numpy`。2026-12-17 在开发机上屏蔽 numpy 导入复现。装了 `asr` 或 `translate` 时 numpy 会被间接装上，所以 `--all-extras` 不受影响。修法二选一：把 numpy 加进基础依赖，或把 scanner 的 numpy 导入挪进函数里。
+- **插帧有两套实现**：`features/interpolation/controller.py` 的 `InterpolationController` 现在只有测试在用，主窗口改用 `features/video_pipeline.py` 的 `VideoPipelineController`。只开插帧时用 `rife.vpy` 模板，和五官微调一起开时用 `video_pipeline.py` 里内联拼接的 RIFE 代码。改 RIFE 逻辑时两处都要改，待合并清理。
+- **lada 许可边界变了**：最初的决策是"lada 只以子进程调用、不进本进程"。现在智能扫描在本进程里用 onnxruntime 加载了 lada 的检测模型权重（`LIGA1998/Lada-ONNX`，AGPL-3.0）。代码依然没有导入 lada，但模型权重在本进程加载，对许可的影响待确认。
+- **关掉「仅美颜人物」后妆容不生效（待确认是否有意）**：`features/beauty/presets.py` 的 `needs_face_pipeline()` 在 `person_only=False` 时只看五官微调参数，所以此时只调腮红 / 唇釉 / 眼妆不会挂载人物管线，妆容滑杆没有效果；而 `face_warp.py` 里的处理器本身支持不分割人物时上妆。
+- 模型下载没有 SHA256 校验：HF 模型靠固定 `revision`；MediaPipe 两个模型从 `storage.googleapis.com` 直接下载，`selfie_segmenter` 用的是 `latest` 路径，没有固定版本。
 
 ## 已做决策与原因
 
 - Python + PySide6 + libmpv，不 fork mpv：开发最快，AI 生态直接可用。
-- 去马赛克离线处理 + 子进程调用 lada：模型太重无法实时；AGPL 许可边界清晰；依赖隔离。
-- 插帧走 mpv 的 vapoursynth 滤镜：帧不出 mpv 管线，开销最低，SVP 同类做法。
-- 美颜先只做着色器：几乎零开销；瘦脸/大眼需要人脸关键点，放后期。
-- 配置用 JSON 而非计划中的 TOML：标准库可读可写，不新增依赖（偏离计划，特此记录）。
-- 续播直接用 mpv 自带的 watch-later，不自己存。
-- 字幕默认写在视频同目录：mpv 能自动加载，用户可复用。
+- 去马赛克离线处理，lada 本体以子进程调用：模型太重无法实时；依赖隔离。（智能扫描在本进程加载检测模型，见"已知问题"）
+- 插帧走 mpv 的 vapoursynth 滤镜：帧不出 mpv 管线，开销最低。
+- **美颜从"只做着色器"扩展为两层**（P6 时变更）：GLSL 着色器负责全画面的磨皮、锐化等零开销处理；五官微调、人物分割、妆容走 VapourSynth 的 CPU 管线，和插帧共用一个 `@inkpipe` 滤镜节点（`VideoPipelineController`），参数通过 `cache/beauty_warp.json` 热更新（处理器每 80ms 最多读一次）。人物管线就绪时，着色器卸掉美白提亮，避免背景被提亮。
+- **去马赛克改为独立队列导出**（P7 时变更）：不再占用主窗口的后台任务槽，也不再把结果放缓存目录；输出写到源视频同目录 `<文件名>_demosaic.mp4`，重名时递增 `_2`、`_3`，不覆盖。默认"智能分段"：先抽帧扫描有码区间，只对这些区间调 lada，最后用 ffmpeg 拼回整片；可切换为"全片"。
+- 配置用 JSON 而非 TOML：标准库可读可写，不新增依赖（偏离最初计划）。
+- 续播用 mpv 自带的 watch-later。
+- 字幕默认写在视频同目录：mpv 能自动加载。
+- VapourSynth 锁定 R74–R79：vs-mlrt 插件是 API 3，R80+ 不兼容。
+- PyAV 锁定 `<17`：faster-whisper 依赖 `metadata_errors` 参数。
 
 ## 计划中但尚未实现
 
-- 模型下载的 SHA256 校验（目前依赖 HuggingFace 下载；已固定 revision）
+- 模型下载 SHA256 校验
 - 字幕短片段合并
 - 去马赛克"边处理边播"
-- [x] 瘦脸/大眼（MediaPipe 478 点人脸关键点 + 局部液化 + 抖音网红风预设）
-- 模型管理界面（查看/删除已下载模型）
-- [x] `uv.lock`（已通过 `uv sync --all-extras` 生成并锁定）
+- 模型管理界面（查看 / 删除已下载模型）
 
-## 下一步（已知待改进项进度）
-
-- [x] 字幕轨刷新：生成或加载外挂字幕后实时刷新“字幕轨”菜单
-- [x] 去马赛克与播放列表衔接：保留原始列表上下文，播完缓存文件后继续自动下一集
-- [x] 插帧设置即时生效：修改插帧后端或倍数后自动重挂当前已开启的插帧
-- [ ] 在线翻译用真实 API Key 实测一次（用户自行填写后验证）
+已完成的计划项：瘦脸大眼（P6）、`uv.lock`、字幕轨实时刷新、去码后播放列表衔接、插帧设置即时生效。
