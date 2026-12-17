@@ -9,7 +9,18 @@ from inkplayer.core.gpu import ensure_cuda_dll_paths
 from inkplayer.features.subtitles.srt_writer import Segment
 
 BEAM_SIZE = 5
-COMPUTE_TYPE = {"cuda": "float16", "cpu": "int8"}
+CPU_COMPUTE_TYPE = "int8"
+# GTX 10 系等算力不足的显卡不支持 float16，按速度从快到慢回退
+CUDA_COMPUTE_PREFERENCE = ("float16", "int8_float16", "int8", "float32")
+
+
+def pick_compute_type(device: str) -> str:
+    if device != "cuda":
+        return CPU_COMPUTE_TYPE
+    import ctranslate2
+
+    supported = ctranslate2.get_supported_compute_types("cuda")
+    return next((t for t in CUDA_COMPUTE_PREFERENCE if t in supported), "float32")
 
 
 def transcribe(
@@ -23,8 +34,9 @@ def transcribe(
     ensure_cuda_dll_paths()
     from faster_whisper import WhisperModel
 
-    ctx.report(None, f"加载语音模型（{device}）")
-    model = WhisperModel(str(model_dir), device=device, compute_type=COMPUTE_TYPE[device])
+    compute_type = pick_compute_type(device)
+    ctx.report(None, f"加载语音模型（{device} / {compute_type}）")
+    model = WhisperModel(str(model_dir), device=device, compute_type=compute_type)
     segment_iter, info = model.transcribe(
         str(media_path),
         language=language or None,

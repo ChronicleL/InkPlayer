@@ -119,6 +119,25 @@ def test_subtitles_written_next_to_video_for_mpv_autoload(fake_pipeline):
     assert "こんにちは" in out.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("supported, expected", [
+    ({"float32", "float16", "int8_float16", "int8"}, "float16"),  # RTX 系列
+    ({"float32", "int8", "int8_float32"}, "int8"),  # GTX 10 系：没有 float16
+    ({"float32"}, "float32"),
+])
+def test_cuda_compute_type_falls_back_when_float16_unsupported(monkeypatch, supported, expected):
+    # 回归：CUDA 上固定用 float16，旧显卡有卡有驱动却直接识别失败，也不降级
+    import sys
+    import types
+
+    from inkplayer.features.subtitles import asr
+
+    fake = types.ModuleType("ctranslate2")
+    fake.get_supported_compute_types = lambda device: supported
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    assert asr.pick_compute_type("cuda") == expected
+    assert asr.pick_compute_type("cpu") == "int8"
+
+
 def test_no_speech_fails_clearly_without_writing_empty_file(fake_pipeline, monkeypatch):
     # 回归：纯音乐视频会写出 0 字节的 .srt 并提示"字幕生成完成"，用户看不到字幕也不知道原因
     monkeypatch.setattr(service.asr, "transcribe", lambda *a: ([], "en"))
