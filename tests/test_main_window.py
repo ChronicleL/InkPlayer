@@ -175,6 +175,46 @@ def test_face_model_download_deferred_until_running_task_ends(tmp_path, monkeypa
     assert stub._face_models_pending is False
 
 
+class FakeWindowState:
+    """记录主窗口全屏相关调用的替身。"""
+
+    def __init__(self, maximized: bool, playlist_visible: bool):
+        self.full, self.maximized = False, maximized
+        self.playlist_checked = []
+        self.widgets = {name: SimpleNamespace(visible=True) for name in ("title", "controls")}
+        self.playlist = SimpleNamespace(visible=playlist_visible)
+        for w in (*self.widgets.values(), self.playlist):
+            w.setVisible = (lambda target: lambda v: setattr(target, "visible", v))(w)
+        self.playlist.isVisible = lambda: self.playlist.visible
+
+    def stub(self) -> SimpleNamespace:
+        def show(full, maximized):
+            self.full, self.maximized = full, maximized
+        return SimpleNamespace(
+            isFullScreen=lambda: self.full, isMaximized=lambda: self.maximized,
+            showFullScreen=lambda: show(True, self.maximized),
+            showMaximized=lambda: show(False, True), showNormal=lambda: show(False, False),
+            _title_bar=self.widgets["title"], _controls=SimpleNamespace(
+                setVisible=self.widgets["controls"].setVisible, set_playlist_checked=self.playlist_checked.append),
+            _playlist=self.playlist, _refresh_status_bar_visibility=lambda: None,
+            _was_maximized=False, _playlist_was_visible=True,
+        )
+
+
+@pytest.mark.parametrize("maximized, playlist_visible", [(True, False), (False, True), (True, True)])
+def test_leaving_fullscreen_restores_previous_window_state(maximized, playlist_visible):
+    # 回归：最大化时进全屏，退出后变成普通大小；隐藏的播放列表也被强制显示出来
+    state = FakeWindowState(maximized, playlist_visible)
+    stub = state.stub()
+    MainWindow._toggle_fullscreen(stub)
+    assert state.full and not state.playlist.visible
+    MainWindow._toggle_fullscreen(stub)
+    assert not state.full
+    assert state.maximized is maximized
+    assert state.playlist.visible is playlist_visible
+    assert state.playlist_checked[-1] is playlist_visible
+
+
 def test_subtitles_attached_when_still_playing_same_video(tmp_path):
     a = tmp_path / "a.mp4"
     stub = _wire(_window_stub(current=a))

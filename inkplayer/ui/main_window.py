@@ -102,6 +102,8 @@ class MainWindow(QMainWindow):
         self._tasks = TaskManager(self)
         self._current_task: TaskHandle | None = None
         self._face_models_pending = False  # 人物美颜模型因有其他后台任务而推迟下载
+        self._was_maximized = False  # 进入全屏前的窗口状态
+        self._playlist_was_visible = True
         self._demosaic_queue = DemosaicQueue(
             self,
             scan_interval_getter=lambda: self._config.demosaic.scan_interval_s,
@@ -468,11 +470,22 @@ class MainWindow(QMainWindow):
 
     def _toggle_fullscreen(self) -> None:
         full = not self.isFullScreen()
-        for widget in (self._title_bar, self._controls, self._playlist):
+        if full:
+            # 记下进入全屏前的状态，退出时原样恢复（以前总是回到普通大小，并强制显示播放列表）
+            self._was_maximized = self.isMaximized()
+            self._playlist_was_visible = self._playlist.isVisible()
+        for widget in (self._title_bar, self._controls):
             widget.setVisible(not full)
+        playlist_visible = False if full else self._playlist_was_visible
+        self._playlist.setVisible(playlist_visible)
         if not full:
-            self._controls.set_playlist_checked(True)
-        self.showFullScreen() if full else self.showNormal()
+            self._controls.set_playlist_checked(playlist_visible)
+        if full:
+            self.showFullScreen()
+        elif self._was_maximized:
+            self.showMaximized()
+        else:
+            self.showNormal()
         self._refresh_status_bar_visibility()
 
     def _exit_fullscreen(self) -> None:
