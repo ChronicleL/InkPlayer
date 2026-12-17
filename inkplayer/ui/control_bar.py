@@ -36,6 +36,7 @@ class SeekSlider(QSlider):
         self.setFixedHeight(10)
         self.setMouseTracking(True)
         self._duration = 0.0
+        self._press_ratio = 0.0
 
     def set_duration(self, duration: float) -> None:
         self._duration = max(0.0, duration)
@@ -47,17 +48,32 @@ class SeekSlider(QSlider):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             ratio = self._ratio_at(event.position().x())
+            self._press_ratio = ratio
+            self.setSliderDown(True)  # 拖动期间 ControlBar.set_position 不再把滑块拉回播放位置
             self.setValue(round(ratio * SLIDER_STEPS))
-            self.seek_triggered.emit(ratio)
+            self.seek_triggered.emit(ratio)  # 点击即跳
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        ratio = self._ratio_at(event.position().x())
+        if self.isSliderDown():
+            self.setValue(round(ratio * SLIDER_STEPS))
         if self._duration > 0:
-            ratio = self._ratio_at(event.position().x())
             QToolTip.showText(event.globalPosition().toPoint(), format_time(ratio * self._duration), self)
         super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
+            ratio = self._ratio_at(event.position().x())
+            self.setValue(round(ratio * SLIDER_STEPS))
+            self.setSliderDown(False)
+            if round(ratio * SLIDER_STEPS) != round(self._press_ratio * SLIDER_STEPS):  # 拖动过才再跳一次
+                self.seek_triggered.emit(ratio)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class ControlBar(QWidget):
@@ -89,7 +105,6 @@ class ControlBar(QWidget):
 
         self._slider = SeekSlider()
         self._slider.seek_triggered.connect(self._emit_seek_ratio)
-        self._slider.sliderReleased.connect(self._emit_seek)
 
         # 左侧：PotPlayer 经典播控序列
         self._play_button = self._flat_btn("播放 / 暂停 (空格)", self.play_pause_clicked)
@@ -214,10 +229,6 @@ class ControlBar(QWidget):
 
     def _time_text(self) -> str:
         return f"{format_time(self._position)} / {format_time(self._duration)}"
-
-    def _emit_seek(self) -> None:
-        if self._duration > 0:
-            self.seek_requested.emit(self._slider.value() / SLIDER_STEPS * self._duration)
 
     def _emit_seek_ratio(self, ratio: float) -> None:
         if self._duration > 0:
