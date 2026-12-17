@@ -36,6 +36,15 @@ interpolation = [
 beauty = [
     "mediapipe>=0.10.14",
     "opencv-python-headless>=4.9",
+    "numpy>=1.26",
+]
+# 智能分段去码：抽帧扫描马赛克区间（lada 本体另行安装，以子进程调用）
+# onnxruntime 用 CPU 版，与 faster-whisper 依赖的是同一个包；不要换成 onnxruntime-gpu，两者同时安装会互相覆盖
+demosaic = [
+    "onnxruntime>=1.17",
+    "opencv-python-headless>=4.9",
+    "numpy>=1.26",
+    "av>=11,<17",
 ]
 
 [project.scripts]

@@ -390,6 +390,13 @@ asr = [
 ]
 beauty = [
     { name = "mediapipe" },
+    { name = "numpy" },
+    { name = "opencv-python-headless" },
+]
+demosaic = [
+    { name = "av" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "opencv-python-headless" },
 ]
 interpolation = [
@@ -413,15 +420,20 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'asr'", specifier = ">=11,<17" },
+    { name = "av", marker = "extra == 'demosaic'", specifier = ">=11,<17" },
     { name = "ctranslate2", marker = "extra == 'translate'", specifier = ">=4.4" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.1" },
     { name = "huggingface-hub", marker = "extra == 'translate'", specifier = ">=0.24" },
     { name = "mediapipe", marker = "extra == 'beauty'", specifier = ">=0.10.14" },
+    { name = "numpy", marker = "extra == 'beauty'", specifier = ">=1.26" },
+    { name = "numpy", marker = "extra == 'demosaic'", specifier = ">=1.26" },
     { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32' and extra == 'asr'", specifier = "<=12.9.2.10" },
     { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32' and extra == 'translate'", specifier = "<=12.9.2.10" },
     { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32' and extra == 'asr'", specifier = "<=9.9.0.52" },
     { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32' and extra == 'translate'", specifier = "<=9.9.0.52" },
+    { name = "onnxruntime", marker = "extra == 'demosaic'", specifier = ">=1.17" },
     { name = "opencv-python-headless", marker = "extra == 'beauty'", specifier = ">=4.9" },
+    { name = "opencv-python-headless", marker = "extra == 'demosaic'", specifier = ">=4.9" },
     { name = "pyside6", specifier = ">=6.7" },
     { name = "python-mpv", specifier = ">=1.0.7" },
     { name = "sentencepiece", marker = "extra == 'translate'", specifier = ">=0.2" },
@@ -429,7 +441,7 @@ requires-dist = [
     { name = "vapoursynth", marker = "sys_platform == 'win32' and extra == 'interpolation'", specifier = ">=74,<=79" },
     { name = "vapoursynth-mvtools", marker = "sys_platform == 'win32' and extra == 'interpolation'", specifier = ">=29" },
 ]
-provides-extras = ["asr", "translate", "interpolation", "beauty"]
+provides-extras = ["asr", "translate", "interpolation", "beauty", "demosaic"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
