@@ -192,8 +192,13 @@ class SettingsDialog(QDialog):
             lines = [path, "--input", "{input}", "--output", "{output}"]
         self._demosaic_command.setPlainText("\n".join(lines))
 
-    def result_config(self) -> AppConfig:
-        cfg = self._config
+    def result_config(self, target: AppConfig | None = None) -> AppConfig:
+        """把对话框里的设置写到 target（默认是打开对话框时的副本）并返回。
+
+        主窗口应传入当前的配置对象：对话框打开期间播放列表连播、美颜面板等仍会修改配置，
+        整份换成打开时的副本会把这些改动覆盖掉。
+        """
+        cfg = target if target is not None else self._config
         cfg.theme = self._theme.currentData() or "dark"
         cfg.hf_endpoint = self._hf_endpoint.text().strip()
         cfg.player.hwdec = self._hwdec.currentText()

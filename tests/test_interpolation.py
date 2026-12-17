@@ -227,6 +227,22 @@ def test_failed_interpolation_keeps_face_pipeline_running(tmp_path, monkeypatch)
     assert player.props["hwdec"] == "auto-copy-safe"
 
 
+def test_hwdec_changed_in_settings_survives_pipeline_detach(pipeline):
+    # 回归：插帧开着时把硬解码改成 no，关掉插帧后又被恢复成旧值，要重启才生效
+    player, ctrl, _ = pipeline
+    ctrl.enable_interpolation(InterpolationConfig(backend="mvtools"), has_nvidia=False)
+    ctrl.set_user_hwdec("no")
+    assert player.props["hwdec"] == "auto-copy-safe"  # 管线挂着时仍保持 copy-back
+    ctrl.disable_interpolation()
+    assert player.props["hwdec"] == "no"
+
+
+def test_hwdec_applies_immediately_without_pipeline(pipeline):
+    player, ctrl, _ = pipeline
+    ctrl.set_user_hwdec("d3d11va")
+    assert player.props["hwdec"] == "d3d11va"
+
+
 def test_re_enable_does_not_lose_original_hwdec(pipeline):
     player, ctrl, _ = pipeline
     ctrl.enable_interpolation(InterpolationConfig(backend="mvtools"), has_nvidia=False)

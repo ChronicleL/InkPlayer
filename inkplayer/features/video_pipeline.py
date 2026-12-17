@@ -109,6 +109,14 @@ class VideoPipelineController:
         self.interp_backend = None
         self._apply(before)
 
+    def set_user_hwdec(self, hwdec: str) -> None:
+        """用户在设置里改了硬解码。管线挂着时 hwdec 被临时切到 copy-back，
+        新值要等管线卸载时再恢复；直接写进播放器会被卸载时恢复的旧值覆盖。"""
+        if self._saved_hwdec is not None:
+            self._saved_hwdec = hwdec
+        else:
+            self._player.set_property("hwdec", hwdec)
+
     def _snapshot(self) -> tuple:
         return (self.face_shaping, self.face_model_path, self.warp_params_path, self.segmenter_ready,
                 self.interp_enabled, self.interp_backend, self._interp_multiplier)

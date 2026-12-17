@@ -769,13 +769,16 @@ class MainWindow(QMainWindow):
         dialog.setStyleSheet(build_stylesheet(self._config.theme))
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
             return
-        self._config = dialog.result_config()
-        save_config(self._config)
+        dialog.result_config(self._config)
+        try:
+            save_config(self._config)
+        except OSError as exc:
+            logger.exception("保存设置失败")
+            QMessageBox.warning(self, "设置", f"设置已生效，但保存到配置文件失败，重启后会丢失：\n{exc}")
         if self._config.theme != old_theme:
             self._apply_theme(self._config.theme)
-        if not self._pipeline.interp_enabled and not self._pipeline.face_shaping:
-            self._player.set_property("hwdec", self._config.player.hwdec)
-        elif self._pipeline.interp_enabled and self._config.interpolation != old_interp:
+        self._pipeline.set_user_hwdec(self._config.player.hwdec)
+        if self._pipeline.interp_enabled and self._config.interpolation != old_interp:
             try:
                 backend = self._pipeline.enable_interpolation(self._config.interpolation, has_nvidia=self._gpu is not None)
                 self._show_status_message(f"插帧设置已更新，后端 {backend}")
