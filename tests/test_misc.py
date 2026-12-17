@@ -119,6 +119,21 @@ def test_subtitles_written_next_to_video_for_mpv_autoload(fake_pipeline):
     assert "こんにちは" in out.read_text(encoding="utf-8")
 
 
+def test_no_speech_fails_clearly_without_writing_empty_file(fake_pipeline, monkeypatch):
+    # 回归：纯音乐视频会写出 0 字节的 .srt 并提示"字幕生成完成"，用户看不到字幕也不知道原因
+    monkeypatch.setattr(service.asr, "transcribe", lambda *a: ([], "en"))
+    with pytest.raises(service.NoSpeechError):
+        service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    assert not list(fake_pipeline.parent.glob("*.srt"))
+
+
+def test_written_subtitles_have_fixed_timeline(fake_pipeline, monkeypatch):
+    monkeypatch.setattr(service.asr, "transcribe", lambda *a: ([Segment(1.0, 1.0, "a"), Segment(0.5, 2.0, "b")], "ja"))
+    text = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext()).path.read_text(encoding="utf-8")
+    assert "00:00:00,500 --> 00:00:01,000\nb" in text
+    assert "00:00:01,000 --> 00:00:01,300\na" in text
+
+
 def test_existing_subtitle_with_same_name_is_never_overwritten(fake_pipeline):
     # 回归：用户下载的 movie.ja.srt 会被 AI 识别结果直接覆盖，且无法恢复
     users_own = fake_pipeline.with_name("movie.ja.srt")

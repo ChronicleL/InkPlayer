@@ -1,7 +1,7 @@
 import pytest
 
 from inkplayer.features.subtitles.srt_writer import (
-    Segment, format_ass_time, format_srt_time, to_bilingual_ass, to_srt,
+    MIN_DISPLAY_S, Segment, fix_timeline, format_ass_time, format_srt_time, to_bilingual_ass, to_srt,
 )
 
 
@@ -34,6 +34,27 @@ def test_ass_escapes_braces_so_text_cannot_inject_style_tags():
 def test_ass_multiline_text_uses_ass_newline():
     ass = to_bilingual_ass([Segment(0, 1, "a\nb")], ["c"])
     assert ass.splitlines()[-1].endswith("a\\Nb")
+
+
+def test_zero_length_cues_get_minimum_display_time():
+    # 零时长的条目播放器根本不显示（审查时实测 to_srt 会原样输出 1,000 --> 1,000）
+    fixed = fix_timeline([Segment(1.0, 1.0, "a")])
+    assert fixed[0].end == pytest.approx(1.0 + MIN_DISPLAY_S)
+
+
+def test_overlapping_cues_end_when_next_starts():
+    fixed = fix_timeline([Segment(0.5, 3.0, "a"), Segment(2.0, 4.0, "b")])
+    assert fixed[0].end == 2.0 and fixed[1].end == 4.0
+
+
+def test_minimum_display_never_pushes_into_next_cue():
+    fixed = fix_timeline([Segment(1.0, 1.0, "a"), Segment(1.1, 2.0, "b")])
+    assert fixed[0].end == 1.1
+
+
+def test_out_of_order_cues_are_sorted():
+    fixed = fix_timeline([Segment(5.0, 6.0, "b"), Segment(1.0, 2.0, "a")])
+    assert [s.text for s in fixed] == ["a", "b"]
 
 
 def test_translation_count_mismatch_rejected():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+MIN_DISPLAY_S = 0.3
 MS_PER_SECOND = 1000
 CS_PER_SECOND = 100
 
@@ -28,6 +29,19 @@ class Segment:
     start: float
     end: float
     text: str
+
+
+def fix_timeline(segments: list[Segment]) -> list[Segment]:
+    """修正时间轴：零时长的条目播放器不会显示；与下一条重叠时两条字幕会叠在屏幕上。
+    每条至少显示 MIN_DISPLAY_S，但结束时间不超过下一条的开始时间（同一时刻开始的除外）。"""
+    ordered = sorted(segments, key=lambda s: s.start)
+    fixed: list[Segment] = []
+    for i, seg in enumerate(ordered):
+        end = max(seg.end, seg.start + MIN_DISPLAY_S)
+        if i + 1 < len(ordered) and ordered[i + 1].start > seg.start:
+            end = min(end, ordered[i + 1].start)
+        fixed.append(Segment(seg.start, end, seg.text))
+    return fixed
 
 
 def _split_ms(seconds: float) -> tuple[int, int, int, int]:

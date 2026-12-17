@@ -12,12 +12,16 @@ from inkplayer.core.cancellation import TaskCancelled, TaskContext
 from inkplayer.core.config import AsrConfig, TranslateConfig, cache_dir
 from inkplayer.core.gpu import resolve_device
 from inkplayer.features.subtitles import asr
-from inkplayer.features.subtitles.srt_writer import to_bilingual_ass, to_srt
+from inkplayer.features.subtitles.srt_writer import fix_timeline, to_bilingual_ass, to_srt
 from inkplayer.features.subtitles.translate import NllbTranslator, OnlineTranslator, Translator, to_nllb_code
 
 logger = logging.getLogger(__name__)
 
 CACHE_KEY_CHARS = 10
+
+
+class NoSpeechError(Exception):
+    """整段媒体没有识别出任何语音。"""
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,9 @@ def generate_subtitles(
     model_dir = model_manager.ensure_model(asr_cfg.model, hf_endpoint)
 
     segments, language = asr.transcribe(media_path, model_dir, device, asr_cfg.language, ctx)
+    if not segments:  # 纯音乐，或语音检测把全部内容过滤掉了；不写空文件、不报"完成"
+        raise NoSpeechError("没有识别到语音（可能是纯音乐，或音量太低被语音检测过滤掉了）")
+    segments = fix_timeline(segments)
     srt_path = subtitle_output_path(media_path, language, ".srt")
     srt_path.write_text(to_srt(segments), encoding="utf-8")
     logger.info("字幕识别完成 segments=%d lang=%s path=%s", len(segments), language, srt_path)
