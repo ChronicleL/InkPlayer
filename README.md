@@ -19,7 +19,7 @@
 
 </div>
 
-> **当前状态**：共 64 项单元测试。播放、字幕、GLSL 美颜、插帧、lada 全片去码已在 Windows 11 + NVIDIA RTX 4070 (12GB) 上实测（在线翻译未用真实 API Key 测）。后加的**人物美颜（五官微调 / 仅美颜人物 / 轻妆容）、智能分段去码、新界面尚未记录完整验证，人物美颜的性能未测**。逐项清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+> **当前状态**：共 71 项单元测试。播放、字幕、GLSL 美颜、插帧、lada 全片去码已在 Windows 11 + NVIDIA RTX 4070 (12GB) 上实测（在线翻译未用真实 API Key 测）；人物美颜的性能已在同一台机器上确认够用。**智能分段去码、新界面，以及人物美颜的妆容 / 人物分割效果尚未记录完整验证**。逐项清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 ---
 
@@ -59,11 +59,11 @@
 | **在线翻译** | `urllib`（Python 内置） | 调用 OpenAI 兼容 `/chat/completions` 接口，无额外依赖 |
 | **插帧** | `vapoursynth`（R74–R79）/ `vapoursynth-mvtools` | 插帧与人物美颜共用的 VapourSynth 管线；MVTools 运动补偿 |
 | **人物美颜** | `mediapipe` / `opencv-python-headless` / `numpy` | 人脸 478 点关键点、人物前景分割、局部液化与妆容合成 |
-| **智能去码扫描** | `onnxruntime` / `opencv` / `numpy` | 抽帧跑马赛克检测模型（`onnxruntime` 由 faster-whisper 间接带入，为 CPU 版） |
+| **智能去码扫描** | `onnxruntime` / `opencv` / `numpy` / `av` | 抽帧跑马赛克检测模型（`onnxruntime` 为 CPU 版，与 faster-whisper 共用，不要换成 `onnxruntime-gpu`） |
 | **配置 / 日志** | `json` / `logging`（Python 内置） | 用户目录 JSON 配置、结构化日志 |
 | **测试** | `pytest` | 单元测试（不依赖 libmpv、模型和显卡；部分测试需要 OpenCV） |
 
-可选依赖分组（`pyproject.toml`）：`asr`、`translate`、`interpolation`、`beauty`。推荐 `uv sync --all-extras` 一次装齐。
+可选依赖分组（`pyproject.toml`）：`asr`、`translate`、`interpolation`、`beauty`、`demosaic`。推荐 `uv sync --all-extras` 一次装齐；只装基础依赖（`uv sync`）也能启动播放器，对应功能在用到时才需要。
 
 ### AI 模型来源
 
@@ -86,7 +86,7 @@
 | :--- | :--- | :--- |
 | 基础播放 | mpv 硬解（`d3d11va`） | 1080p H.264 硬解正常；`mp4/mkv/avi/flv/webm/mov` 与 `mp3/flac/aac/opus` 均可播放 |
 | 美颜着色器 | GPU（`libplacebo`） | 早期版本 `Inkplayer beauty` pass 平均 **0.039 ms/帧**；之后改为宽步长双边滤波 + 去油光，新版本**未重测** |
-| 人物美颜（五官微调 / 仅美颜人物 / 妆容） | CPU（VapourSynth 内 MediaPipe + OpenCV） | **未测**。"仅美颜人物"默认开启，会走这条逐帧 CPU 路径 |
+| 人物美颜（五官微调 / 仅美颜人物 / 妆容） | CPU（VapourSynth 内 MediaPipe + OpenCV） | 实测流畅够用（未记录具体帧率）。"仅美颜人物"默认开启，会走这条逐帧 CPU 路径 |
 | RIFE 2x 插帧 | TensorRT FP16 | 1080p 24→48 fps **满帧 48.0 fps / 0 掉帧**（首次构建 engine ~86s，缓存后秒开）；`mvtools` 同样 **48.0 fps / 0 掉帧** |
 | 字幕识别 large-v3-turbo | CUDA FP16 | 30s 音频含模型冷加载共 **6.59s**（纯推理远高于实时） |
 | 字幕识别 small | CPU INT8 | 30s 音频含模型加载共 **28.80s**（约 1.0x 实时）；8s 音频 CUDA 仅 **1.42s** |
@@ -115,7 +115,7 @@
     - **轻妆容**：眼下 / 苹果肌腮红、渐变唇釉、外眼角眼妆。
     - **五官微调**：瘦脸、大眼、V 下巴、瘦鼻，幅度有上限，避免变形。
   - **预设**：内置多套预设（如「纯欲 · 仅美颜人物」）和一键复位；调好后可「存为自定义」，下次直接加载。
-  - 人物层首次使用时自动下载 MediaPipe 模型；其性能尚未实测。
+  - 人物层首次使用时自动下载 MediaPipe 模型。只开妆容、不开「仅美颜人物」时只做人脸定位，不跑人物分割。
 
 - 🎞️ **AI 插帧**
   - **帧不出管线**：通过 mpv 的 `vapoursynth` 滤镜接入 vs-mlrt RIFE，TensorRT FP16 推理，支持 2–4 倍帧率。
@@ -153,14 +153,15 @@
 git clone https://github.com/ChronicleL/InkPlayer.git
 cd InkPlayer
 
-# 完整安装（推荐）：播放器 + 字幕识别 + 离线翻译 + 插帧 + 人物美颜
+# 完整安装（推荐）：播放器 + 字幕识别 + 离线翻译 + 插帧 + 人物美颜 + 智能去码
 uv sync --all-extras
 
 # 或按需安装
-uv sync --extra asr --extra translate --extra interpolation --extra beauty
-```
+uv sync --extra asr --extra translate --extra interpolation --extra beauty --extra demosaic
 
-> **注意**：目前不能只执行 `uv sync`（不带任何可选依赖）。启动时会间接导入 `numpy`，而 `numpy` 只会随 `asr` / `translate` 等可选依赖装上，缺了会直接启动失败。详见 [docs/PROGRESS.md](docs/PROGRESS.md) 的"已知问题"。
+# 只装播放器本身
+uv sync
+```
 
 ### 2. 放置 libmpv
 
@@ -202,7 +203,7 @@ uv run inkplayer D:\video.mkv    # 直接打开文件
    {output}
    ```
 
-2. 智能分段模式还需要 **ffmpeg**（见上方外部组件表）。
+2. 智能分段模式还需要 `uv sync --extra demosaic`（抽帧扫描用）和 **ffmpeg**（见上方外部组件表）。
 3. 在「设置 → 去马赛克」可选择处理模式（智能分段 / 全片）、扫描步长和速度预设。
 4. 从主菜单「画面与 AI → 去马赛克任务队列」打开队列窗口，添加或拖入视频即可。结果导出到原视频同目录 `<文件名>_demosaic.mp4`。
 
@@ -219,7 +220,7 @@ uv run inkplayer D:\video.mkv    # 直接打开文件
 ```text
 InkPlayer/
 ├── InkPlayer.bat                   # 双击启动（无控制台窗口）；首次运行自动 uv sync --all-extras
-├── pyproject.toml                  # 依赖声明与可选依赖 asr / translate / interpolation / beauty、pytest 配置
+├── pyproject.toml                  # 依赖声明与可选依赖 asr / translate / interpolation / beauty / demosaic、pytest 配置
 ├── uv.lock                         # 锁定的全量依赖版本
 ├── README.md
 ├── HANDOFF.md                      # 交接文档（给后续开发会话）
@@ -247,7 +248,8 @@ InkPlayer/
 │   │   ├── beauty_panel.py         # 美颜面板：预设、自定义存档、仅美颜人物、分组滑杆
 │   │   └── demosaic_dialog.py      # 去马赛克任务队列窗口
 │   └── features/
-│       ├── video_pipeline.py       # 人物美颜 + 插帧共用的 VapourSynth 管线（@inkpipe 滤镜）
+│       ├── video_pipeline.py       # 填充管线模板、挂载 @inkpipe 滤镜、切换与恢复 hwdec
+│       ├── pipeline.vpy            # 人物美颜 + 插帧共用的唯一 VapourSynth 脚本模板
 │       ├── subtitles/
 │       │   ├── asr.py              # faster-whisper 识别
 │       │   ├── translate.py        # NLLB 离线翻译 / OpenAI 兼容在线翻译
@@ -259,14 +261,13 @@ InkPlayer/
 │       │   ├── face_warp.py        # MediaPipe 关键点 / 人物分割、五官微调、妆容（CPU 层）
 │       │   └── presets.py          # 美颜预设与参数分组
 │       ├── interpolation/
-│       │   ├── rife.vpy            # 仅插帧时使用的 VapourSynth 脚本模板
-│       │   └── controller.py       # 后端选择、脚本渲染、mpv 选项转义（InterpolationController 类目前只有测试在用）
+│       │   └── controller.py       # 插帧后端选择、mpv 选项转义
 │       └── demosaic/
 │           ├── lada_runner.py      # lada 子进程调用、进度解析、可执行文件查找、输出命名
 │           ├── scanner.py          # 抽帧 + ONNX 检测马赛克区间
 │           ├── smart_runner.py     # 智能分段：扫描 → 分段修复 → ffmpeg 拼接
 │           └── queue.py            # 去码任务队列（独立于主窗口任务）
-└── tests/                          # pytest 单元测试（64 项）
+└── tests/                          # pytest 单元测试（71 项）
 ```
 
 ---
@@ -277,7 +278,7 @@ InkPlayer/
 uv run pytest
 ```
 
-共 64 项，覆盖配置兼容、字幕格式与转义、翻译结果对齐、插帧 / 人物美颜管线脚本生成、去马赛克进程管理与智能分段逻辑、美颜参数、后台任务信号等。**不需要 libmpv、模型文件和显卡**，但其中 3 项需要 OpenCV（`beauty` 可选依赖），没装时会失败。真实环境的验证清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+共 71 项，覆盖只装基础依赖能否启动、配置兼容、字幕格式与转义、翻译结果对齐、插帧 / 人物美颜管线模板（用假 VapourSynth 实际执行）、去马赛克进程管理与智能分段逻辑、美颜参数、后台任务信号等。**不需要 libmpv、模型文件和显卡**，但其中 3 项需要 OpenCV（`beauty` 或 `demosaic` 可选依赖），没装时会失败。真实环境的验证清单见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 ---
 
