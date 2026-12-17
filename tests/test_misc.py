@@ -118,6 +118,17 @@ def test_subtitles_written_next_to_video_for_mpv_autoload(fake_pipeline):
     assert "こんにちは" in out.read_text(encoding="utf-8")
 
 
+def test_existing_subtitle_with_same_name_is_never_overwritten(fake_pipeline):
+    # 回归：用户下载的 movie.ja.srt 会被 AI 识别结果直接覆盖，且无法恢复
+    users_own = fake_pipeline.with_name("movie.ja.srt")
+    users_own.write_text("1\n00:00:00,000 --> 00:00:01,000\n用户自己的字幕\n", encoding="utf-8")
+    first = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    second = service.generate_subtitles(fake_pipeline, AsrConfig(), None, "", TaskContext())
+    assert "用户自己的字幕" in users_own.read_text(encoding="utf-8")
+    assert (first.name, second.name) == ("movie.ja_2.srt", "movie.ja_3.srt")
+    assert "こんにちは" in first.read_text(encoding="utf-8")
+
+
 def test_same_language_skips_translation(fake_pipeline, monkeypatch):
     monkeypatch.setattr(service, "build_translator", lambda *a: pytest.fail("不应调用翻译"))
     out = service.generate_subtitles(fake_pipeline, AsrConfig(), TranslateConfig(target_language="ja"), "", TaskContext())

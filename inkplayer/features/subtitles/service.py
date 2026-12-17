@@ -20,18 +20,28 @@ CACHE_KEY_CHARS = 10
 
 
 def subtitle_output_path(media_path: Path, tag: str, suffix: str) -> Path:
-    """优先写到视频同目录（mpv 会自动加载同名字幕），目录不可写时写到缓存目录。"""
-    preferred = media_path.with_name(f"{media_path.stem}.{tag}{suffix}")
-    try:
-        with open(preferred, "a", encoding="utf-8"):
-            pass
-        return preferred
-    except OSError:
-        digest = hashlib.sha1(str(media_path.resolve()).encode("utf-8")).hexdigest()[:CACHE_KEY_CHARS]
-        fallback = cache_dir() / "subtitles" / f"{media_path.stem}.{digest}.{tag}{suffix}"
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        logger.warning("视频目录不可写，字幕改写到缓存目录 path=%s", fallback)
-        return fallback
+    """优先写到视频同目录（mpv 会自动加载同名字幕），目录不可写时写到缓存目录。
+
+    同名文件已存在时依次改用 `_2`、`_3`……，绝不覆盖用户已有的字幕（比如下载的 movie.en.srt）。
+    用独占创建（"x" 模式）探测并占住文件名，已存在的文件不会被打开。
+    """
+    index = 1
+    while True:
+        name = f"{media_path.stem}.{tag}{suffix}" if index == 1 else f"{media_path.stem}.{tag}_{index}{suffix}"
+        candidate = media_path.with_name(name)
+        try:
+            with open(candidate, "x", encoding="utf-8"):
+                pass
+            return candidate
+        except FileExistsError:
+            index += 1
+        except OSError:
+            break
+    digest = hashlib.sha1(str(media_path.resolve()).encode("utf-8")).hexdigest()[:CACHE_KEY_CHARS]
+    fallback = cache_dir() / "subtitles" / f"{media_path.stem}.{digest}.{tag}{suffix}"
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    logger.warning("视频目录不可写，字幕改写到缓存目录 path=%s", fallback)
+    return fallback
 
 
 def build_translator(cfg: TranslateConfig, hf_endpoint: str, device: str) -> Translator:
